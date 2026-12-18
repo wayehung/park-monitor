@@ -365,8 +365,8 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
 })();
 </script>
 
-<h2 class="section-title">📋 公安通報單產生器</h2>
-<div class="item">
+<h2 class="section-title" id="report-toggle" style="cursor:pointer;user-select:none;">📋 公安通報單產生器 <span id="report-toggle-icon" style="float:right;">＋</span></h2>
+<div class="item" id="report-body" style="display:none;">
   <h3>初報／續報／結報格式</h3>
   <p>依工研院區域聯防通報欄位（事故單位、發生時間、事件類別、事故描述、事故等級、傷亡說明）產生通報文字，可複製貼上使用。本工具為輔助格式，正式通報請以工研院公安通報系統為準。</p>
   <style>
@@ -434,6 +434,18 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
     <p id="r-status" style="margin-top:8px;"></p>
   </div>
 </div>
+
+<script>
+(function () {
+  var body = document.getElementById("report-body");
+  var icon = document.getElementById("report-toggle-icon");
+  document.getElementById("report-toggle").addEventListener("click", function () {
+    var open = body.style.display !== "none";
+    body.style.display = open ? "none" : "block";
+    icon.textContent = open ? "＋" : "－";
+  });
+})();
+</script>
 
 <script>
 (function () {
