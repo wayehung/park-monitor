@@ -121,7 +121,7 @@ footer {
 
 <header>
   <h1>🏭 產業園區災害監控中心</h1>
-  <p>大武崙產業園區｜瑞芳產業園區</p>
+  <p id="header-parks">大武崙產業園區｜瑞芳產業園區</p>
   <span class="tag">災害與環境資訊監控平台</span>
 </header>
 
@@ -129,13 +129,16 @@ footer {
 
   <div class="status">
     <h2>📡 監控中心</h2>
-    <p>監控區域：基隆、新北瑞芳</p>
+    <p>監控區域：
+      <select id="area-park" style="max-width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px;background:#fff;color:#243447;"></select>
+    </p>
     <p>監控項目：工安、消防、環境污染、天然災害</p>
     <p id="date"></p>
     <span class="tag">資訊查詢平台｜非即時警報系統</span>
   </div>
 
   <h2 class="section-title">📍 監控園區</h2>
+  <div id="park-cards">
 
   <div class="item">
     <h3>🔵 基隆大武崙產業園區</h3>
@@ -147,7 +150,10 @@ footer {
     <p>監控：工廠事故、火災、污染事件、豪雨及淹水。</p>
   </div>
 
+  </div>
+
   <h2 class="section-title">🚨 重大事故新聞查詢</h2>
+  <div id="news-links">
 
   <a class="link" href="https://www.google.com/search?q=基隆+大武崙+工廠+火災+爆炸" target="_blank">
     🔥 大武崙火災及爆炸事件
@@ -164,6 +170,8 @@ footer {
   <a class="link" href="https://www.google.com/search?q=瑞芳+工廠+空氣污染+廢水污染" target="_blank">
     🌫️ 瑞芳空污及廢水污染
   </a>
+
+  </div>
 
   <h2 class="section-title">🌧️ 官方災害資訊</h2>
 
@@ -193,7 +201,7 @@ footer {
 
   <h2 class="section-title">🔎 自訂事故搜尋</h2>
 
-  <a class="link" href="https://www.google.com/search?q=大武崙+瑞芳+產業園區+重大事故" target="_blank">
+  <a class="link" id="custom-search" href="https://www.google.com/search?q=大武崙+瑞芳+產業園區+重大事故" target="_blank">
     搜尋兩個園區近期重大事故
   </a>
 
@@ -385,7 +393,7 @@ footer {
 <script>
 (function () {
   // 全台產業園區及工業區（依經濟部產業園區管理局園區為主，含科技產業園區與科學園區）
-  var PARKS = {
+  window.PARKS = {
     "基隆市": ["大武崙產業園區", "六堵科技園區"],
     "臺北市": ["南港軟體產業園區", "內湖科技園區", "北投士林科技園區"],
     "新北市": ["瑞芳產業園區", "土城產業園區", "樹林產業園區", "新北產業園區（五股）", "林口工二產業園區"],
@@ -406,10 +414,10 @@ footer {
     "澎湖縣": ["澎湖產業園區"]
   };
   var parkSel = document.getElementById("r-park");
-  Object.keys(PARKS).forEach(function (city) {
+  Object.keys(window.PARKS).forEach(function (city) {
     var group = document.createElement("optgroup");
     group.label = city;
-    PARKS[city].forEach(function (name) {
+    window.PARKS[city].forEach(function (name) {
       var opt = document.createElement("option");
       opt.textContent = city + "－" + name;
       opt.value = name;
@@ -510,6 +518,79 @@ footer {
   產業園區災害監控中心<br>
   資訊供查詢參考，重大事故請以主管機關公告為準。
 </footer>
+
+<script>
+// 監控區域下拉選單：切換後同步頁首、監控園區卡片、重大事故新聞查詢與通報單園區
+(function () {
+  var sel = document.getElementById("area-park");
+  var def = document.createElement("option");
+  def.textContent = "大武崙＋瑞芳（預設）";
+  def.value = "__default__";
+  sel.appendChild(def);
+  Object.keys(window.PARKS).forEach(function (city) {
+    var group = document.createElement("optgroup");
+    group.label = city;
+    window.PARKS[city].forEach(function (name) {
+      var opt = document.createElement("option");
+      opt.textContent = city + "－" + name;
+      opt.value = name;
+      opt.dataset.city = city;
+      group.appendChild(opt);
+    });
+    sel.appendChild(group);
+  });
+  try {
+    var saved = localStorage.getItem("park-monitor-area");
+    if (saved) sel.value = saved;
+  } catch (e) {}
+
+  function gq(q) { return "https://www.google.com/search?q=" + encodeURIComponent(q); }
+  function newsLink(emoji, label, q) {
+    return '<a class="link" href="' + gq(q) + '" target="_blank">' + emoji + " " + label + "</a>";
+  }
+  function apply() {
+    var v = sel.value;
+    try { localStorage.setItem("park-monitor-area", v); } catch (e) {}
+    var header = document.getElementById("header-parks");
+    var cards = document.getElementById("park-cards");
+    var news = document.getElementById("news-links");
+    var custom = document.getElementById("custom-search");
+    if (v === "__default__") {
+      header.textContent = "大武崙產業園區｜瑞芳產業園區";
+      cards.innerHTML =
+        '<div class="item"><h3>🔵 基隆大武崙產業園區</h3><p>監控：工廠火災、爆炸、化學品洩漏、空污、廢水及異味。</p></div>' +
+        '<div class="item"><h3>🟢 新北瑞芳產業園區</h3><p>監控：工廠事故、火災、污染事件、豪雨及淹水。</p></div>';
+      news.innerHTML =
+        newsLink("🔥", "大武崙火災及爆炸事件", "基隆 大武崙 工廠 火災 爆炸") +
+        newsLink("☣️", "大武崙化學品洩漏及工安事故", "大武崙 化學品 洩漏 工安事故") +
+        newsLink("🔥", "瑞芳火災及爆炸事件", "瑞芳 工業區 火災 爆炸") +
+        newsLink("🌫️", "瑞芳空污及廢水污染", "瑞芳 工廠 空氣污染 廢水污染");
+      custom.href = gq("大武崙 瑞芳 產業園區 重大事故");
+      custom.textContent = "搜尋兩個園區近期重大事故";
+    } else {
+      var city = sel.options[sel.selectedIndex].dataset.city || "";
+      var short = v.replace(/產業園區|工業園區|科技園區|科學園區|工業區|園區/g, "");
+      header.textContent = v;
+      cards.innerHTML =
+        '<div class="item"><h3>🔵 ' + city + v + '</h3><p>監控：工廠火災、爆炸、化學品洩漏、空污、廢水及異味、豪雨及淹水。</p></div>';
+      news.innerHTML =
+        newsLink("🔥", short + "火災及爆炸事件", city + " " + v + " 工廠 火災 爆炸") +
+        newsLink("☣️", short + "化學品洩漏及工安事故", v + " 化學品 洩漏 工安事故") +
+        newsLink("🌫️", short + "空污及廢水污染", v + " 空氣污染 廢水污染 異味") +
+        newsLink("🚨", short + "重大事故新聞", city + " " + short + " 工業區 重大事故");
+      custom.href = gq(v + " 重大事故");
+      custom.textContent = "搜尋" + short + "近期重大事故";
+      var rp = document.getElementById("r-park");
+      if (rp) {
+        rp.value = v;
+        rp.dispatchEvent(new Event("change"));
+      }
+    }
+  }
+  sel.addEventListener("change", apply);
+  apply();
+})();
+</script>
 
 <script>
 function updateClock(){
