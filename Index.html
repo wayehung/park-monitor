@@ -1,0 +1,204 @@
+
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#10243a">
+<title>產業園區災害監控中心</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #eef2f6;
+  color: #243447;
+}
+
+header {
+  background: #10243a;
+  color: white;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+header h1 {
+  font-size: 23px;
+  margin: 0 0 10px;
+}
+
+header p {
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.container {
+  padding: 15px;
+  max-width: 800px;
+  margin: auto;
+}
+
+.status {
+  background: white;
+  padding: 16px;
+  border-radius: 12px;
+  margin-bottom: 15px;
+  box-shadow: 0 2px 6px #0001;
+}
+
+.status h2 {
+  font-size: 18px;
+  margin-top: 0;
+}
+
+.tag {
+  display: inline-block;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 13px;
+}
+
+.section-title {
+  font-size: 19px;
+  margin: 24px 0 12px;
+}
+
+.item {
+  background: white;
+  padding: 15px;
+  border-radius: 10px;
+  margin-bottom: 10px;
+  border-left: 5px solid #2563eb;
+}
+
+.item h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.item p {
+  margin: 5px 0;
+  font-size: 13px;
+  color: #64748b;
+}
+
+a.link {
+  display: block;
+  background: #fff;
+  padding: 15px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  color: #0759ae;
+  text-decoration: none;
+  font-weight: bold;
+}
+
+footer {
+  text-align: center;
+  font-size: 12px;
+  color: #64748b;
+  padding: 25px;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>🏭 產業園區災害監控中心</h1>
+  <p>大武崙產業園區｜瑞芳產業園區</p>
+  <span class="tag">災害與環境資訊監控平台</span>
+</header>
+
+<div class="container">
+
+  <div class="status">
+    <h2>📡 監控中心</h2>
+    <p>監控區域：基隆、新北瑞芳</p>
+    <p>監控項目：工安、消防、環境污染、天然災害</p>
+    <p id="date"></p>
+    <span class="tag">資訊查詢平台｜非即時警報系統</span>
+  </div>
+
+  <h2 class="section-title">📍 監控園區</h2>
+
+  <div class="item">
+    <h3>🔵 基隆大武崙產業園區</h3>
+    <p>監控：工廠火災、爆炸、化學品洩漏、空污、廢水及異味。</p>
+  </div>
+
+  <div class="item">
+    <h3>🟢 新北瑞芳產業園區</h3>
+    <p>監控：工廠事故、火災、污染事件、豪雨及淹水。</p>
+  </div>
+
+  <h2 class="section-title">🚨 重大事故新聞查詢</h2>
+
+  <a class="link" href="https://www.google.com/search?q=基隆+大武崙+工廠+火災+爆炸" target="_blank">
+    🔥 大武崙火災及爆炸事件
+  </a>
+
+  <a class="link" href="https://www.google.com/search?q=大武崙+化學品+洩漏+工安事故" target="_blank">
+    ☣️ 大武崙化學品洩漏及工安事故
+  </a>
+
+  <a class="link" href="https://www.google.com/search?q=瑞芳+工業區+火災+爆炸" target="_blank">
+    🔥 瑞芳火災及爆炸事件
+  </a>
+
+  <a class="link" href="https://www.google.com/search?q=瑞芳+工廠+空氣污染+廢水污染" target="_blank">
+    🌫️ 瑞芳空污及廢水污染
+  </a>
+
+  <h2 class="section-title">🌧️ 官方災害資訊</h2>
+
+  <a class="link" href="https://www.nfa.gov.tw/" target="_blank">
+    🚒 消防署－災害資訊
+  </a>
+
+  <a class="link" href="https://www.cwa.gov.tw/" target="_blank">
+    🌧️ 中央氣象署－天氣警特報
+  </a>
+
+  <a class="link" href="https://www.moenv.gov.tw/" target="_blank">
+    🌱 環境部－環境污染資訊
+  </a>
+
+  <a class="link" href="https://data.moenv.gov.tw/" target="_blank">
+    📊 環境部環境資料開放平台
+  </a>
+
+  <a class="link" href="https://www.keelung.gov.tw/" target="_blank">
+    🏛️ 基隆市政府
+  </a>
+
+  <a class="link" href="https://www.ntpc.gov.tw/" target="_blank">
+    🏛️ 新北市政府
+  </a>
+
+  <h2 class="section-title">🔎 自訂事故搜尋</h2>
+
+  <a class="link" href="https://www.google.com/search?q=大武崙+瑞芳+產業園區+重大事故" target="_blank">
+    搜尋兩個園區近期重大事故
+  </a>
+
+</div>
+
+<footer>
+  產業園區災害監控中心<br>
+  資訊供查詢參考，重大事故請以主管機關公告為準。
+</footer>
+
+<script>
+document.getElementById("date").innerText =
+"目前時間：" + new Date().toLocaleString("zh-TW");
+</script>
+
+</body>
+</html>
