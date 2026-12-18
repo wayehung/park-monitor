@@ -205,8 +205,8 @@ footer {
   </a>
 
 
-<h2 class="section-title">🖥️ Windows 桌面版</h2>
-<div class="item">
+<h2 class="section-title collapsible" data-target="windows-body" style="cursor:pointer;user-select:none;">🖥️ Windows 桌面版 <span class="toggle-icon" style="float:right;">＋</span></h2>
+<div class="item" id="windows-body" style="display:none;">
   <h3>桌面捷徑下載</h3>
   <p>下載捷徑檔放到 Windows 桌面，雙擊即可開啟園區監控中心。或用 Edge 開啟本網站，右上角「…」＞「應用程式」＞「將此網站安裝為應用程式」，會有獨立視窗與桌面圖示。</p>
   <button id="dl-shortcut" type="button"
@@ -233,8 +233,8 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
   並把下方 WORKER_URL 換成部署後的 Worker 網址（例：https://park-monitor-push.你的帳號.workers.dev）。
   VAPID 公鑰會自動向 Worker 取得，不需要寫死在這裡。
 -->
-<h2 class="section-title">🔔 事故推播通知</h2>
-<div class="item">
+<h2 class="section-title collapsible" data-target="push-body" style="cursor:pointer;user-select:none;">🔔 事故推播通知 <span class="toggle-icon" style="float:right;">＋</span></h2>
+<div class="item" id="push-body" style="display:none;">
   <h3 id="push-title">大武崙／瑞芳事故即時通知</h3>
   <p id="push-desc">訂閱後，監控區域有符合條件的火災、爆炸、化學洩漏等通報時，手機會收到推播。</p>
   <button id="push-btn" type="button"
@@ -442,12 +442,20 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
 
 <script>
 (function () {
-  var body = document.getElementById("report-body");
-  var icon = document.getElementById("report-toggle-icon");
-  document.getElementById("report-toggle").addEventListener("click", function () {
-    var open = body.style.display !== "none";
-    body.style.display = open ? "none" : "block";
-    icon.textContent = open ? "＋" : "－";
+  function makeToggle(titleEl, body, icon) {
+    titleEl.addEventListener("click", function () {
+      var open = body.style.display !== "none";
+      body.style.display = open ? "none" : "block";
+      icon.textContent = open ? "＋" : "－";
+    });
+  }
+  makeToggle(document.getElementById("report-toggle"),
+    document.getElementById("report-body"),
+    document.getElementById("report-toggle-icon"));
+  document.querySelectorAll(".collapsible").forEach(function (titleEl) {
+    makeToggle(titleEl,
+      document.getElementById(titleEl.dataset.target),
+      titleEl.querySelector(".toggle-icon"));
   });
 })();
 </script>
