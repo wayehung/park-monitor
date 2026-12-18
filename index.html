@@ -372,6 +372,10 @@ footer {
       style="margin-top:14px;margin-left:8px;padding:10px 18px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;font-weight:bold;">
       複製通報文字
     </button>
+    <button id="r-share" type="button"
+      style="margin-top:14px;margin-left:8px;padding:10px 18px;border:0;border-radius:8px;background:#059669;color:#fff;font-size:15px;font-weight:bold;">
+      分享通報文字
+    </button>
     <label>通報單內容</label>
     <textarea id="r-output" readonly style="min-height:190px;" placeholder="按「產生通報單」後，內容會出現在這裡"></textarea>
     <p id="r-status" style="margin-top:8px;"></p>
@@ -425,6 +429,22 @@ footer {
     return parkSel.value === "__other__" ? (custom.value.trim() || "（未填）") : parkSel.value;
   }
   function val(id) { return document.getElementById(id).value.trim(); }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  // 快速填報：發生時間預設帶入現在，園區/事故單位/通報人記住上次填的（只存在這台裝置）
+  var now = new Date();
+  document.getElementById("r-time").value =
+    now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
+    "T" + pad(now.getHours()) + ":" + pad(now.getMinutes());
+  ["r-park", "r-unit", "r-reporter"].forEach(function (id) {
+    try {
+      var saved = localStorage.getItem("park-report-" + id);
+      if (saved) document.getElementById(id).value = saved;
+    } catch (e) {}
+    document.getElementById(id).addEventListener("change", function () {
+      try { localStorage.setItem("park-report-" + id, val(id)); } catch (e) {}
+    });
+  });
+  if (parkSel.value === "__other__") custom.style.display = "block";
   function fmtTime(v) {
     if (!v) return "（未填）";
     var d = new Date(v);
@@ -461,6 +481,24 @@ footer {
     } catch (e) {
       out.select();
       document.getElementById("r-status").textContent = "已選取內容，請長按複製。";
+    }
+  });
+  document.getElementById("r-share").addEventListener("click", async function () {
+    var out = document.getElementById("r-output");
+    if (!out.value) {
+      document.getElementById("r-status").textContent = "請先按「產生通報單」。";
+      return;
+    }
+    if (navigator.share) {
+      try { await navigator.share({ text: out.value }); } catch (e) {}
+    } else {
+      try {
+        await navigator.clipboard.writeText(out.value);
+        document.getElementById("r-status").textContent = "這台裝置不支援直接分享，已改為複製通報文字。";
+      } catch (e) {
+        out.select();
+        document.getElementById("r-status").textContent = "已選取內容，請長按複製。";
+      }
     }
   });
 })();
