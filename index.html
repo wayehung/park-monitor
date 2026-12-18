@@ -212,8 +212,8 @@ footer {
 -->
 <h2 class="section-title">🔔 事故推播通知</h2>
 <div class="item">
-  <h3>大武崙／瑞芳事故即時通知</h3>
-  <p>訂閱後，監控區域有符合條件的火災、爆炸、化學洩漏等通報時，手機會收到推播。</p>
+  <h3 id="push-title">大武崙／瑞芳事故即時通知</h3>
+  <p id="push-desc">訂閱後，監控區域有符合條件的火災、爆炸、化學洩漏等通報時，手機會收到推播。</p>
   <button id="push-btn" type="button"
     style="margin-top:10px;padding:10px 18px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;font-weight:bold;">
     開啟推播通知
@@ -247,6 +247,33 @@ footer {
     for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
     return out;
   }
+
+  // 目前監控區域（由上方下拉選單決定），訂閱時一併送給後端過濾
+  window.currentAreaParks = function () {
+    var sel = document.getElementById("area-park");
+    if (!sel || sel.value === "__default__") {
+      return { label: "大武崙／瑞芳", keywords: ["大武崙", "瑞芳", "安樂區", "產業園區", "工業區"], counties: ["基隆市", "新北市"] };
+    }
+    var city = sel.options[sel.selectedIndex].dataset.city || "";
+    var countyMap = { "新竹市／縣": ["新竹市", "新竹縣"], "嘉義縣／市": ["嘉義縣", "嘉義市"] };
+    var short = sel.value.replace(/產業園區|工業園區|科技園區|科學園區|工業區|園區/g, "");
+    return { label: sel.value, keywords: [short, sel.value], counties: countyMap[city] || [city] };
+  };
+  // 監控區域改變時，若已訂閱就同步更新後端的推播區域
+  window.syncPushArea = async function () {
+    try {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+      var reg = await navigator.serviceWorker.ready;
+      var sub = await reg.pushManager.getSubscription();
+      if (!sub) return;
+      await fetch(WORKER_URL + "/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ subscription: sub, parks: window.currentAreaParks() }),
+      });
+      setStatus("推播已開啟，監控區域已同步為「" + window.currentAreaParks().label + "」。");
+    } catch (e) {}
+  };
 
   async function refreshButton() {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
@@ -304,7 +331,7 @@ footer {
       var res = await fetch(WORKER_URL + "/subscribe", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(subscription),
+        body: JSON.stringify({ subscription: subscription, parks: window.currentAreaParks() }),
       });
       if (!res.ok) throw new Error("訂閱儲存失敗（HTTP " + res.status + "）");
       setStatus("推播已開啟，這台裝置會收到事故通知。");
@@ -567,6 +594,8 @@ footer {
         newsLink("🌫️", "瑞芳空污及廢水污染", "瑞芳 工廠 空氣污染 廢水污染");
       custom.href = gq("大武崙 瑞芳 產業園區 重大事故");
       custom.textContent = "搜尋兩個園區近期重大事故";
+      document.getElementById("push-title").textContent = "大武崙／瑞芳事故即時通知";
+      document.getElementById("push-desc").textContent = "訂閱後，大武崙／瑞芳監控區域有符合條件的火災、爆炸、化學洩漏等通報時，手機會收到推播。";
     } else {
       var city = sel.options[sel.selectedIndex].dataset.city || "";
       var short = v.replace(/產業園區|工業園區|科技園區|科學園區|工業區|園區/g, "");
@@ -580,6 +609,8 @@ footer {
         newsLink("🚨", short + "重大事故新聞", city + " " + short + " 工業區 重大事故");
       custom.href = gq(v + " 重大事故");
       custom.textContent = "搜尋" + short + "近期重大事故";
+      document.getElementById("push-title").textContent = short + "事故即時通知";
+      document.getElementById("push-desc").textContent = "訂閱後，" + v + "監控區域有符合條件的火災、爆炸、化學洩漏等通報時，手機會收到推播。";
       var rp = document.getElementById("r-park");
       if (rp) {
         rp.value = v;
@@ -587,7 +618,10 @@ footer {
       }
     }
   }
-  sel.addEventListener("change", apply);
+  sel.addEventListener("change", function () {
+    apply();
+    if (window.syncPushArea) window.syncPushArea();
+  });
   apply();
 })();
 </script>
