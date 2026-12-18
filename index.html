@@ -191,13 +191,7 @@ footer {
     📊 環境部環境資料開放平台
   </a>
 
-  <a class="link" href="https://www.keelung.gov.tw/" target="_blank">
-    🏛️ 基隆市政府
-  </a>
-
-  <a class="link" href="https://www.ntpc.gov.tw/" target="_blank">
-    🏛️ 新北市政府
-  </a>
+  <div id="county-gov-links"></div>
 
   <h2 class="section-title">🔎 自訂事故搜尋</h2>
 
@@ -571,6 +565,27 @@ footer {
     if (saved) sel.value = saved;
   } catch (e) {}
 
+  var COUNTY_GOV = {
+    "基隆市": "https://www.keelung.gov.tw/", "臺北市": "https://www.gov.taipei/",
+    "新北市": "https://www.ntpc.gov.tw/", "桃園市": "https://www.tycg.gov.tw/",
+    "新竹市": "https://www.hccg.gov.tw/", "新竹縣": "https://www.hsinchu.gov.tw/",
+    "苗栗縣": "https://www.miaoli.gov.tw/", "臺中市": "https://www.taichung.gov.tw/",
+    "彰化縣": "https://www.chcg.gov.tw/", "南投縣": "https://www.nantou.gov.tw/",
+    "雲林縣": "https://www.yunlin.gov.tw/", "嘉義市": "https://www.chiayi.gov.tw/",
+    "嘉義縣": "https://www.cyhg.gov.tw/", "臺南市": "https://www.tainan.gov.tw/",
+    "高雄市": "https://www.kcg.gov.tw/", "屏東縣": "https://www.pthg.gov.tw/",
+    "宜蘭縣": "https://www.e-land.gov.tw/", "花蓮縣": "https://www.hl.gov.tw/",
+    "臺東縣": "https://www.taitung.gov.tw/", "澎湖縣": "https://www.penghu.gov.tw/",
+    "金門縣": "https://www.kinmen.gov.tw/", "連江縣": "https://www.matsu.gov.tw/"
+  };
+  function updateCountyGovLinks(counties) {
+    var box = document.getElementById("county-gov-links");
+    if (!box) return;
+    box.innerHTML = counties.filter(function (c) { return COUNTY_GOV[c]; })
+      .map(function (c) {
+        return '<a class="link" href="' + COUNTY_GOV[c] + '" target="_blank">🏛️ ' + c + '政府</a>';
+      }).join("");
+  }
   function gq(q) { return "https://www.google.com/search?q=" + encodeURIComponent(q); }
   function newsLink(emoji, label, q) {
     return '<a class="link" href="' + gq(q) + '" target="_blank">' + emoji + " " + label + "</a>";
@@ -594,6 +609,7 @@ footer {
         newsLink("🌫️", "瑞芳空污及廢水污染", "瑞芳 工廠 空氣污染 廢水污染");
       custom.href = gq("大武崙 瑞芳 產業園區 重大事故");
       custom.textContent = "搜尋兩個園區近期重大事故";
+      updateCountyGovLinks(["基隆市", "新北市"]);
       document.getElementById("push-title").textContent = "大武崙／瑞芳事故即時通知";
       document.getElementById("push-desc").textContent = "訂閱後，大武崙／瑞芳監控區域有符合條件的火災、爆炸、化學洩漏等通報時，手機會收到推播。";
     } else {
@@ -609,6 +625,8 @@ footer {
         newsLink("🚨", short + "重大事故新聞", city + " " + short + " 工業區 重大事故");
       custom.href = gq(v + " 重大事故");
       custom.textContent = "搜尋" + short + "近期重大事故";
+      var countyMap2 = { "新竹市／縣": ["新竹市", "新竹縣"], "嘉義縣／市": ["嘉義縣", "嘉義市"] };
+      updateCountyGovLinks(countyMap2[city] || [city]);
       document.getElementById("push-title").textContent = short + "事故即時通知";
       document.getElementById("push-desc").textContent = "訂閱後，" + v + "監控區域有符合條件的火災、爆炸、化學洩漏等通報時，手機會收到推播。";
       var rp = document.getElementById("r-park");
