@@ -320,8 +320,12 @@ footer {
 </footer>
 
 <script>
-document.getElementById("date").innerText =
-"目前時間：" + new Date().toLocaleString("zh-TW");
+function updateClock(){
+  document.getElementById("date").innerText =
+  "目前時間：" + new Date().toLocaleString("zh-TW");
+}
+updateClock();
+setInterval(updateClock, 1000);
 </script>
 
 <script>
