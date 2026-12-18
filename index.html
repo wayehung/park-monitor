@@ -197,6 +197,121 @@ footer {
     搜尋兩個園區近期重大事故
   </a>
 
+<!--
+  推播訂閱區塊：貼到 index.html 的 </div>（container 結尾）之前，
+  並把下方 WORKER_URL 換成部署後的 Worker 網址（例：https://park-monitor-push.你的帳號.workers.dev）。
+  VAPID 公鑰會自動向 Worker 取得，不需要寫死在這裡。
+-->
+<h2 class="section-title">🔔 事故推播通知</h2>
+<div class="item">
+  <h3>大武崙／瑞芳事故即時通知</h3>
+  <p>訂閱後，監控區域有符合條件的火災、爆炸、化學洩漏等通報時，手機會收到推播。</p>
+  <button id="push-btn" type="button"
+    style="margin-top:10px;padding:10px 18px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;font-weight:bold;">
+    開啟推播通知
+  </button>
+  <p id="push-status" style="margin-top:10px;"></p>
+</div>
+
+<script>
+(function () {
+  // TODO: 換成你的 Worker 網址（結尾不要加 /）
+  var WORKER_URL = "https://park-monitor-push.aihnohoshi.workers.dev";
+
+  var btn = document.getElementById("push-btn");
+  var statusEl = document.getElementById("push-status");
+
+  function setStatus(msg) { statusEl.textContent = msg; }
+
+  function isStandalone() {
+    return window.matchMedia("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true;
+  }
+  function isIOS() {
+    return /iPhone|iPad|iPod/.test(navigator.userAgent);
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    var padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    var base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    var raw = atob(base64);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  async function refreshButton() {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      btn.disabled = true;
+      if (isIOS() && !isStandalone()) {
+        setStatus("iPhone 請先用 Safari 分享按鈕「加入主畫面」，再從桌面圖示打開本頁，才能開啟推播（需 iOS 16.4 以上）。");
+      } else {
+        setStatus("這個瀏覽器不支援推播通知。");
+      }
+      return;
+    }
+    var reg = await navigator.serviceWorker.ready;
+    var sub = await reg.pushManager.getSubscription();
+    btn.textContent = sub ? "關閉推播通知" : "開啟推播通知";
+    if (sub) setStatus("推播已開啟，這台裝置會收到事故通知。");
+  }
+
+  btn.addEventListener("click", async function () {
+    btn.disabled = true;
+    try {
+      if (isIOS() && !isStandalone()) {
+        setStatus("請先「加入主畫面」，再從桌面圖示打開本頁訂閱推播。");
+        return;
+      }
+      var reg = await navigator.serviceWorker.ready;
+      var existing = await reg.pushManager.getSubscription();
+
+      if (existing) {
+        await fetch(WORKER_URL + "/unsubscribe", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(existing),
+        }).catch(function () {});
+        await existing.unsubscribe();
+        setStatus("推播已關閉。");
+        return;
+      }
+
+      // 通知權限只能在使用者點按時請求（iOS 規定）
+      var permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setStatus("通知權限未允許，請到手機「設定 > 通知 > 園區監控」開啟後再試。");
+        return;
+      }
+
+      var keyRes = await fetch(WORKER_URL + "/vapid-public-key");
+      if (!keyRes.ok) throw new Error("無法取得推播公鑰（Worker 尚未設定完成？）");
+      var keyData = await keyRes.json();
+
+      var subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+      });
+
+      var res = await fetch(WORKER_URL + "/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(subscription),
+      });
+      if (!res.ok) throw new Error("訂閱儲存失敗（HTTP " + res.status + "）");
+      setStatus("推播已開啟，這台裝置會收到事故通知。");
+    } catch (err) {
+      setStatus("設定失敗：" + (err && err.message ? err.message : err));
+    } finally {
+      btn.disabled = false;
+      refreshButton();
+    }
+  });
+
+  refreshButton();
+})();
+</script>
+
 </div>
 
 <footer>
