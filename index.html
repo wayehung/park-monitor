@@ -5,6 +5,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#10243a">
+  <link
+    rel="manifest"
+    href="manifest.json">
+  <link
+    rel="apple-touch-icon"
+    href="icon-192.png">
+  <meta
+    name="apple-mobile-web-app-capable"
+    content="yes">
 <title>產業園區災害監控中心</title>
 
 <style>
@@ -200,5 +209,11 @@ document.getElementById("date").innerText =
 "目前時間：" + new Date().toLocaleString("zh-TW");
 </script>
 
+<script>
+  if("serviceWorker"in
+     navigator)
+    navigator.serviceWorker.register("./sw.js");
+    </script>
+  
 </body>
 </html>
