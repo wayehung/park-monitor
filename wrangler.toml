@@ -1,0 +1,10 @@
+name = "park-monitor-push"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[kv_namespaces]]
+binding = "SUBSCRIPTIONS"
+id = "a9eddb69ba28429d9b678f1c66e95511"

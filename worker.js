@@ -1,0 +1,526 @@
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
+// src/sources.js
+var CONFIG = {
+  // 監控區域關鍵字（標題或摘要需含其一）
+  areaKeywords: ["\u5927\u6B66\u5D19", "\u745E\u82B3", "\u5B89\u6A02\u5340", "\u7522\u696D\u5712\u5340", "\u5DE5\u696D\u5340"],
+  // 事故關鍵字（需與區域關鍵字同時出現）
+  incidentKeywords: [
+    "\u706B\u707D",
+    "\u7206\u70B8",
+    "\u5316\u5B78",
+    "\u6D29\u6F0F",
+    "\u6BD2\u6027",
+    "\u7A7A\u6C61",
+    "\u7A7A\u6C23\u6C61\u67D3",
+    "\u7570\u5473",
+    "\u5EE2\u6C34",
+    "\u6C61\u67D3",
+    "\u5DE5\u5B89",
+    "\u8077\u696D\u707D\u5BB3",
+    "\u8F3B\u5C04"
+  ],
+  // NCDR 示警類別白名單：縣市 feed 已限定基隆/新北，
+  // 這些類別出現就推播（強風、降雨等日常氣象示警不在名單內，不推播）。
+  ncdrAlertTypes: [
+    "\u5730\u9707",
+    "\u6D77\u562F",
+    "\u6DF9\u6C34",
+    "\u571F\u77F3\u6D41",
+    "\u98B1\u98A8",
+    "\u706B\u707D",
+    "\u7206\u70B8",
+    "\u5316\u5B78",
+    "\u9053\u8DEF\u5C01\u9589",
+    "\u505C\u6C34",
+    "\u505C\u96FB"
+  ],
+  // 只推播這個時間窗內發布的事件，避免舊消息補推
+  maxAgeHours: { nfa: 72, ncdr: 12 }
+};
+var NFA_URL = "https://www.nfa.gov.tw/cht/index.php?code=list&ids=22";
+var NCDR_COUNTIES = ["\u57FA\u9686\u5E02", "\u65B0\u5317\u5E02"];
+var ncdrUrl = /* @__PURE__ */ __name((county) => `https://alerts.ncdr.nat.gov.tw/RssAtomFeed.ashx?County=${encodeURIComponent(county)}`, "ncdrUrl");
+function decodeEntities(s) {
+  return s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, " ").replace(/&#x200b;/gi, "").replace(/​/g, "");
+}
+__name(decodeEntities, "decodeEntities");
+function stripTags(s) {
+  return decodeEntities(s.replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+}
+__name(stripTags, "stripTags");
+function parseRocDate(s) {
+  const m = s && s.match(/(\d{2,3})-(\d{1,2})-(\d{1,2})/);
+  if (!m)
+    return null;
+  const year = Number(m[1]) + 1911;
+  return /* @__PURE__ */ new Date(`${year}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}T00:00:00+08:00`);
+}
+__name(parseRocDate, "parseRocDate");
+function parseCapDate(s) {
+  if (!s)
+    return null;
+  const m = s.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})\s*(上午|下午)?\s*(\d{1,2}):(\d{2}):(\d{2})/);
+  if (!m)
+    return null;
+  let hour = Number(m[5]);
+  if (m[4] === "\u4E0B\u5348" && hour < 12)
+    hour += 12;
+  if (m[4] === "\u4E0A\u5348" && hour === 12)
+    hour = 0;
+  const iso = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}T${String(hour).padStart(2, "0")}:${m[6]}:${m[7]}+08:00`;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+__name(parseCapDate, "parseCapDate");
+function parseNfaList(html) {
+  const items = [];
+  const rowRe = /<a\s+href="(https:\/\/www\.nfa\.gov\.tw\/[^"]*article_id=(\d+)[^"]*)"[^>]*>(.*?)<\/a>[\s\S]{0,300}?(\d{2,3}-\d{1,2}-\d{1,2})/g;
+  let m;
+  while ((m = rowRe.exec(html)) !== null) {
+    const title = stripTags(m[3]);
+    if (!title)
+      continue;
+    items.push({
+      source: "nfa",
+      id: `nfa:${m[2]}`,
+      title,
+      body: title,
+      url: decodeEntities(m[1]),
+      publishedAt: parseRocDate(m[4])
+    });
+  }
+  return items;
+}
+__name(parseNfaList, "parseNfaList");
+function parseNcdrAtom(xml, county) {
+  const items = [];
+  const entryRe = /<entry>([\s\S]*?)<\/entry>/g;
+  const pick = /* @__PURE__ */ __name((block, tag) => {
+    const mm = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
+    return mm ? stripTags(mm[1]) : "";
+  }, "pick");
+  let m;
+  while ((m = entryRe.exec(xml)) !== null) {
+    const block = m[1];
+    const id = pick(block, "id");
+    const title = pick(block, "title");
+    const summary = pick(block, "summary");
+    const linkMatch = block.match(/<link[^>]*rel="alternate"[^>]*href="([^"]+)"/);
+    const updated = pick(block, "updated");
+    if (!id || !title)
+      continue;
+    items.push({
+      source: "ncdr",
+      id: `ncdr:${id}`,
+      title: `\u3010${title}\u3011${county}`,
+      body: summary || title,
+      category: title,
+      county,
+      url: linkMatch ? decodeEntities(linkMatch[1]) : "https://alerts.ncdr.nat.gov.tw/",
+      publishedAt: updated ? new Date(updated) : null,
+      expiresAt: parseCapDate(pick(block, "cap:expires")),
+      msgType: pick(block, "cap:msgType")
+    });
+  }
+  return items;
+}
+__name(parseNcdrAtom, "parseNcdrAtom");
+var includesAny = /* @__PURE__ */ __name((text, words) => words.some((w) => text.includes(w)), "includesAny");
+function matchesFilter(item, config = CONFIG) {
+  const text = `${item.title} ${item.body || ""}`;
+  if (item.source === "ncdr") {
+    if (item.msgType === "Cancel")
+      return false;
+    if (includesAny(text, config.areaKeywords) && includesAny(text, config.incidentKeywords)) {
+      return true;
+    }
+    return config.ncdrAlertTypes.some((t) => (item.category || "").includes(t));
+  }
+  return includesAny(text, config.areaKeywords) && includesAny(text, config.incidentKeywords);
+}
+__name(matchesFilter, "matchesFilter");
+function isRecent(item, now = /* @__PURE__ */ new Date(), config = CONFIG) {
+  if (!item.publishedAt || Number.isNaN(item.publishedAt.getTime()))
+    return false;
+  const maxMs = (config.maxAgeHours[item.source] ?? 24) * 3600 * 1e3;
+  if (now.getTime() - item.publishedAt.getTime() > maxMs)
+    return false;
+  if (item.expiresAt && item.expiresAt.getTime() < now.getTime())
+    return false;
+  return true;
+}
+__name(isRecent, "isRecent");
+async function fetchAllIncidents(fetchFn = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  const headers = { "user-agent": "park-monitor-push/1.0 (+https://wayehung.github.io/park-monitor/)" };
+  const results = [];
+  const errors = [];
+  try {
+    const res = await fetchFn(NFA_URL, { headers });
+    if (!res.ok)
+      throw new Error(`HTTP ${res.status}`);
+    results.push(...parseNfaList(await res.text()));
+  } catch (e) {
+    errors.push({ source: "nfa", error: String(e && e.message || e) });
+  }
+  for (const county of NCDR_COUNTIES) {
+    await sleep(3100);
+    try {
+      const res = await fetchFn(ncdrUrl(county), { headers });
+      if (!res.ok)
+        throw new Error(`HTTP ${res.status}`);
+      results.push(...parseNcdrAtom(await res.text(), county));
+    } catch (e) {
+      errors.push({ source: `ncdr:${county}`, error: String(e && e.message || e) });
+    }
+  }
+  const byId = new Map(results.map((i) => [i.id, i]));
+  return { incidents: [...byId.values()], errors };
+}
+__name(fetchAllIncidents, "fetchAllIncidents");
+
+// src/poll.js
+var SEEN_TTL_SEC = 7 * 24 * 3600;
+var INIT_KEY = "meta:initialized";
+async function runPoll({ kv, sendToAll, fetchFn = fetch, sleep, now = /* @__PURE__ */ new Date(), config = CONFIG, log = console }) {
+  const { incidents, errors } = await fetchAllIncidents(fetchFn, sleep);
+  for (const e of errors)
+    log.warn(`[poll] \u4F86\u6E90\u5931\u6557 ${e.source}: ${e.error}`);
+  const initialized = await kv.get(INIT_KEY);
+  const matched = incidents.filter((i) => matchesFilter(i, config));
+  let pushed = 0;
+  let seeded = 0;
+  for (const item of incidents) {
+    const seenKey = `seen:${item.id}`;
+    if (await kv.get(seenKey))
+      continue;
+    await kv.put(seenKey, now.toISOString(), { expirationTtl: SEEN_TTL_SEC });
+    if (!initialized) {
+      seeded++;
+      continue;
+    }
+    if (!matched.includes(item))
+      continue;
+    if (!isRecent(item, now, config))
+      continue;
+    const result = await sendToAll(item);
+    pushed += result.sent;
+    log.info(`[poll] \u5DF2\u63A8\u64AD ${item.id}\u300C${item.title}\u300D-> ${result.sent} \u53F0\u88DD\u7F6E`);
+  }
+  if (!initialized)
+    await kv.put(INIT_KEY, now.toISOString());
+  return { fetched: incidents.length, matched: matched.length, pushed, seeded: initialized ? 0 : seeded, errors };
+}
+__name(runPoll, "runPoll");
+async function listSubscriptions(kv) {
+  const subs = [];
+  let cursor;
+  do {
+    const page = await kv.list({ prefix: "sub:", cursor });
+    for (const key of page.keys) {
+      const raw = await kv.get(key.name);
+      if (!raw)
+        continue;
+      try {
+        subs.push({ kvKey: key.name, subscription: JSON.parse(raw) });
+      } catch {
+      }
+    }
+    cursor = page.list_complete ? void 0 : page.cursor;
+  } while (cursor);
+  return subs;
+}
+__name(listSubscriptions, "listSubscriptions");
+
+// src/webpush.js
+function base64UrlEncode(bytes) {
+  const bin = String.fromCharCode(...new Uint8Array(bytes));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+__name(base64UrlEncode, "base64UrlEncode");
+function base64UrlDecode(str) {
+  const pad = "=".repeat((4 - str.length % 4) % 4);
+  const bin = atob(str.replace(/-/g, "+").replace(/_/g, "/") + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++)
+    out[i] = bin.charCodeAt(i);
+  return out;
+}
+__name(base64UrlDecode, "base64UrlDecode");
+var enc = new TextEncoder();
+var concat = /* @__PURE__ */ __name((...arrays) => {
+  const total = arrays.reduce((n, a) => n + a.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const a of arrays) {
+    out.set(a, off);
+    off += a.length;
+  }
+  return out;
+}, "concat");
+async function importVapidPrivateKey(publicKeyB64, privateKeyB64) {
+  const pub = base64UrlDecode(publicKeyB64);
+  if (pub.length !== 65 || pub[0] !== 4)
+    throw new Error("VAPID_PUBLIC_KEY \u683C\u5F0F\u932F\u8AA4\uFF08\u61C9\u70BA 65 bytes \u672A\u58D3\u7E2E P-256 \u516C\u9470\u7684 base64url\uFF09");
+  return crypto.subtle.importKey(
+    "jwk",
+    {
+      kty: "EC",
+      crv: "P-256",
+      x: base64UrlEncode(pub.slice(1, 33)),
+      y: base64UrlEncode(pub.slice(33, 65)),
+      d: privateKeyB64
+    },
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+}
+__name(importVapidPrivateKey, "importVapidPrivateKey");
+async function createVapidJwt({ endpoint, subject, publicKey, privateKey, expiresInSec = 12 * 3600, now = Date.now() }) {
+  const aud = new URL(endpoint).origin;
+  const header = base64UrlEncode(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const claims = base64UrlEncode(enc.encode(JSON.stringify({
+    aud,
+    exp: Math.floor(now / 1e3) + expiresInSec,
+    sub: subject
+  })));
+  const signingInput = `${header}.${claims}`;
+  const key = await importVapidPrivateKey(publicKey, privateKey);
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    key,
+    enc.encode(signingInput)
+  );
+  return `${signingInput}.${base64UrlEncode(signature)}`;
+}
+__name(createVapidJwt, "createVapidJwt");
+async function hkdf(salt, ikm, info, length) {
+  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt, info },
+    key,
+    length * 8
+  );
+  return new Uint8Array(bits);
+}
+__name(hkdf, "hkdf");
+async function encryptPayload({ subscription, payload }) {
+  const uaPublic = base64UrlDecode(subscription.keys.p256dh);
+  const authSecret = base64UrlDecode(subscription.keys.auth);
+  if (uaPublic.length !== 65)
+    throw new Error("\u8A02\u95B1 p256dh \u683C\u5F0F\u932F\u8AA4");
+  if (authSecret.length !== 16)
+    throw new Error("\u8A02\u95B1 auth \u683C\u5F0F\u932F\u8AA4");
+  const ephemeral = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"]
+  );
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", ephemeral.publicKey));
+  const uaKey = await crypto.subtle.importKey(
+    "raw",
+    uaPublic,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    []
+  );
+  const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "ECDH", public: uaKey },
+    ephemeral.privateKey,
+    256
+  ));
+  const keyInfo = concat(enc.encode("WebPush: info\0"), uaPublic, asPublic);
+  const ikm = await hkdf(authSecret, sharedSecret, keyInfo, 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 12);
+  const plaintext = concat(enc.encode(payload), new Uint8Array([2]));
+  const aesKey = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce, tagLength: 128 },
+    aesKey,
+    plaintext
+  ));
+  const rs = new Uint8Array(4);
+  new DataView(rs.buffer).setUint32(0, 4096);
+  return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, ciphertext);
+}
+__name(encryptPayload, "encryptPayload");
+async function sendWebPush({ subscription, payload, vapid, ttlSec = 3600, urgency = "high", fetchFn = fetch }) {
+  const body = await encryptPayload({ subscription, payload });
+  const jwt = await createVapidJwt({
+    endpoint: subscription.endpoint,
+    subject: vapid.subject,
+    publicKey: vapid.publicKey,
+    privateKey: vapid.privateKey
+  });
+  return fetchFn(subscription.endpoint, {
+    method: "POST",
+    headers: {
+      "content-encoding": "aes128gcm",
+      "content-type": "application/octet-stream",
+      ttl: String(ttlSec),
+      urgency,
+      authorization: `vapid t=${jwt}, k=${vapid.publicKey}`
+    },
+    body
+  });
+}
+__name(sendWebPush, "sendWebPush");
+
+// src/index.js
+var ALLOWED_ORIGIN = "https://wayehung.github.io";
+var SITE_URL = "https://wayehung.github.io/park-monitor/";
+function corsHeaders(request) {
+  const origin = request.headers.get("origin");
+  if (origin !== ALLOWED_ORIGIN)
+    return {};
+  return {
+    "access-control-allow-origin": ALLOWED_ORIGIN,
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+    vary: "Origin"
+  };
+}
+__name(corsHeaders, "corsHeaders");
+function json(request, data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...corsHeaders(request) }
+  });
+}
+__name(json, "json");
+async function subscriptionKvKey(endpoint) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `sub:${hex}`;
+}
+__name(subscriptionKvKey, "subscriptionKvKey");
+function validateSubscription(sub) {
+  if (!sub || typeof sub.endpoint !== "string")
+    return "\u7F3A\u5C11 endpoint";
+  let url;
+  try {
+    url = new URL(sub.endpoint);
+  } catch {
+    return "endpoint \u4E0D\u662F\u6709\u6548 URL";
+  }
+  if (url.protocol !== "https:")
+    return "endpoint \u5FC5\u9808\u662F https";
+  if (!sub.keys || typeof sub.keys.p256dh !== "string" || typeof sub.keys.auth !== "string") {
+    return "\u7F3A\u5C11 keys.p256dh / keys.auth";
+  }
+  return null;
+}
+__name(validateSubscription, "validateSubscription");
+function vapidFromEnv(env) {
+  return {
+    publicKey: env.VAPID_PUBLIC_KEY,
+    privateKey: env.VAPID_PRIVATE_KEY,
+    subject: env.VAPID_SUBJECT || "mailto:admin@example.com"
+  };
+}
+__name(vapidFromEnv, "vapidFromEnv");
+async function broadcast(env, payloadObject) {
+  const subs = await listSubscriptions(env.SUBSCRIPTIONS);
+  const payload = JSON.stringify(payloadObject);
+  let sent = 0;
+  let removed = 0;
+  for (const { kvKey, subscription } of subs) {
+    try {
+      const res = await sendWebPush({ subscription, payload, vapid: vapidFromEnv(env) });
+      if (res.status === 404 || res.status === 410) {
+        await env.SUBSCRIPTIONS.delete(kvKey);
+        removed++;
+      } else if (res.ok || res.status === 201) {
+        sent++;
+      } else {
+        console.warn(`[push] endpoint \u56DE ${res.status}`);
+      }
+    } catch (e) {
+      console.warn(`[push] \u767C\u9001\u5931\u6557: ${e && e.message || e}`);
+    }
+  }
+  return { sent, removed, total: subs.length };
+}
+__name(broadcast, "broadcast");
+async function handleFetch(request, env) {
+  const url = new URL(request.url);
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders(request) });
+  }
+  if (request.method === "GET" && url.pathname === "/health") {
+    const subs = await listSubscriptions(env.SUBSCRIPTIONS);
+    return json(request, { ok: true, time: (/* @__PURE__ */ new Date()).toISOString(), subscriptions: subs.length });
+  }
+  if (request.method === "GET" && url.pathname === "/vapid-public-key") {
+    if (!env.VAPID_PUBLIC_KEY)
+      return json(request, { error: "VAPID_PUBLIC_KEY \u672A\u8A2D\u5B9A" }, 500);
+    return json(request, { publicKey: env.VAPID_PUBLIC_KEY });
+  }
+  if (request.method === "POST" && (url.pathname === "/subscribe" || url.pathname === "/unsubscribe")) {
+    if (request.headers.get("origin") !== ALLOWED_ORIGIN) {
+      return json(request, { error: "origin not allowed" }, 403);
+    }
+    let sub;
+    try {
+      sub = await request.json();
+    } catch {
+      return json(request, { error: "JSON \u683C\u5F0F\u932F\u8AA4" }, 400);
+    }
+    const problem = validateSubscription(sub);
+    if (problem)
+      return json(request, { error: problem }, 400);
+    const kvKey = await subscriptionKvKey(sub.endpoint);
+    if (url.pathname === "/subscribe") {
+      await env.SUBSCRIPTIONS.put(kvKey, JSON.stringify({
+        endpoint: sub.endpoint,
+        keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }
+      }));
+      return json(request, { ok: true, subscribed: true });
+    }
+    await env.SUBSCRIPTIONS.delete(kvKey);
+    return json(request, { ok: true, subscribed: false });
+  }
+  if (request.method === "POST" && url.pathname === "/test-push") {
+    if (!env.ADMIN_TOKEN)
+      return json(request, { error: "ADMIN_TOKEN \u672A\u8A2D\u5B9A\uFF0C\u6E2C\u8A66\u63A8\u64AD\u505C\u7528" }, 403);
+    if (request.headers.get("x-admin-token") !== env.ADMIN_TOKEN) {
+      return json(request, { error: "unauthorized" }, 401);
+    }
+    const result = await broadcast(env, {
+      title: "\u5712\u5340\u76E3\u63A7\u6E2C\u8A66\u901A\u77E5",
+      body: "\u63A8\u64AD\u8A2D\u5B9A\u6210\u529F\uFF0C\u4E4B\u5F8C\u5927\u6B66\u5D19/\u745E\u82B3\u6709\u7B26\u5408\u689D\u4EF6\u7684\u4E8B\u6545\u6703\u901A\u77E5\u4F60\u3002",
+      url: SITE_URL,
+      tag: "park-monitor-test"
+    });
+    return json(request, { ok: true, ...result });
+  }
+  return json(request, { error: "not found" }, 404);
+}
+__name(handleFetch, "handleFetch");
+var src_default = {
+  fetch: handleFetch,
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(
+      runPoll({
+        kv: env.SUBSCRIPTIONS,
+        sendToAll: (item) => broadcast(env, {
+          title: item.source === "ncdr" ? `\u26A0\uFE0F ${item.title}` : "\u{1F6A8} \u5712\u5340\u4E8B\u6545\u901A\u5831",
+          body: (item.body || item.title).slice(0, 180),
+          url: item.url || SITE_URL,
+          tag: item.id
+        })
+      }).then((r) => console.info(`[cron] fetched=${r.fetched} matched=${r.matched} pushed=${r.pushed} seeded=${r.seeded}`))
+    );
+  }
+};
+export {
+  src_default as default,
+  handleFetch,
+  subscriptionKvKey,
+  validateSubscription
+};
+//# sourceMappingURL=index.js.map
