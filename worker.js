@@ -415,14 +415,28 @@ function validateSubscription(sub) {
   return null;
 }
 __name(validateSubscription, "validateSubscription");
-function vapidFromEnv(env) {
-  return {
-    publicKey: env.VAPID_PUBLIC_KEY,
-    privateKey: env.VAPID_PRIVATE_KEY,
-    subject: env.VAPID_SUBJECT || "mailto:admin@example.com"
-  };
+async function getVapid(env) {
+  const subject = env.VAPID_SUBJECT || SITE_URL;
+  if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+    return { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject };
+  }
+  const stored = await env.SUBSCRIPTIONS.get("meta:vapid");
+  if (stored) {
+    const k = JSON.parse(stored);
+    return { publicKey: k.publicKey, privateKey: k.privateKey, subject };
+  }
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"]
+  );
+  const publicKey = base64UrlEncode(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const keys = { publicKey, privateKey: jwk.d };
+  await env.SUBSCRIPTIONS.put("meta:vapid", JSON.stringify(keys));
+  return { ...keys, subject };
 }
-__name(vapidFromEnv, "vapidFromEnv");
+__name(getVapid, "getVapid");
 async function broadcast(env, payloadObject) {
   const subs = await listSubscriptions(env.SUBSCRIPTIONS);
   const payload = JSON.stringify(payloadObject);
@@ -430,7 +444,7 @@ async function broadcast(env, payloadObject) {
   let removed = 0;
   for (const { kvKey, subscription } of subs) {
     try {
-      const res = await sendWebPush({ subscription, payload, vapid: vapidFromEnv(env) });
+      const res = await sendWebPush({ subscription, payload, vapid: await getVapid(env) });
       if (res.status === 404 || res.status === 410) {
         await env.SUBSCRIPTIONS.delete(kvKey);
         removed++;
@@ -456,9 +470,8 @@ async function handleFetch(request, env) {
     return json(request, { ok: true, time: (/* @__PURE__ */ new Date()).toISOString(), subscriptions: subs.length });
   }
   if (request.method === "GET" && url.pathname === "/vapid-public-key") {
-    if (!env.VAPID_PUBLIC_KEY)
-      return json(request, { error: "VAPID_PUBLIC_KEY \u672A\u8A2D\u5B9A" }, 500);
-    return json(request, { publicKey: env.VAPID_PUBLIC_KEY });
+    const vapid = await getVapid(env);
+    return json(request, { publicKey: vapid.publicKey });
   }
   if (request.method === "POST" && (url.pathname === "/subscribe" || url.pathname === "/unsubscribe")) {
     if (request.headers.get("origin") !== ALLOWED_ORIGIN) {
@@ -485,10 +498,15 @@ async function handleFetch(request, env) {
     return json(request, { ok: true, subscribed: false });
   }
   if (request.method === "POST" && url.pathname === "/test-push") {
-    if (!env.ADMIN_TOKEN)
-      return json(request, { error: "ADMIN_TOKEN \u672A\u8A2D\u5B9A\uFF0C\u6E2C\u8A66\u63A8\u64AD\u505C\u7528" }, 403);
-    if (request.headers.get("x-admin-token") !== env.ADMIN_TOKEN) {
+    if (env.ADMIN_TOKEN && request.headers.get("x-admin-token") !== env.ADMIN_TOKEN) {
       return json(request, { error: "unauthorized" }, 401);
+    }
+    if (!env.ADMIN_TOKEN) {
+      const last = await env.SUBSCRIPTIONS.get("meta:last-test-push");
+      if (last && Date.now() - Number(last) < 5 * 60 * 1e3) {
+        return json(request, { error: "\u6E2C\u8A66\u63A8\u64AD\u51B7\u537B\u4E2D\uFF0C\u8ACB\u7A0D\u5F8C\u518D\u8A66" }, 429);
+      }
+      await env.SUBSCRIPTIONS.put("meta:last-test-push", String(Date.now()));
     }
     const result = await broadcast(env, {
       title: "\u5712\u5340\u76E3\u63A7\u6E2C\u8A66\u901A\u77E5",
