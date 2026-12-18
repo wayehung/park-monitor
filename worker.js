@@ -195,6 +195,19 @@ async function runPoll({ kv, sendToAll, sendTo, subscriptions = [], fetchFn = fe
       continue;
     if (!isRecent(item, now, config))
       continue;
+    try {
+      const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
+      prev.unshift({
+        id: item.id,
+        title: item.title,
+        body: (item.body || "").slice(0, 200),
+        url: item.url || "",
+        source: item.source,
+        at: now.toISOString()
+      });
+      await kv.put("meta:last-incidents", JSON.stringify(prev.slice(0, 20)));
+    } catch (e) {
+    }
     if (subscriptions.length && sendTo) {
       for (const s of subscriptions) {
         if (!matchesFilter(item, config, s.subscription.parks))
@@ -453,6 +466,14 @@ async function handleFetch(request, env) {
   if (request.method === "GET" && url.pathname === "/health") {
     const subs = await listSubscriptions(env.SUBSCRIPTIONS);
     return json(request, { ok: true, time: (/* @__PURE__ */ new Date()).toISOString(), subscriptions: subs.length });
+  }
+  if (request.method === "GET" && url.pathname === "/alerts") {
+    let items = [];
+    try {
+      items = JSON.parse(await env.SUBSCRIPTIONS.get("meta:last-incidents") || "[]");
+    } catch (e) {
+    }
+    return json(request, { ok: true, items });
   }
   if (request.method === "GET" && url.pathname === "/vapid-public-key") {
     const vapid = await getVapid(env);
