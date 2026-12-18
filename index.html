@@ -312,6 +312,118 @@ footer {
 })();
 </script>
 
+<h2 class="section-title">📋 公安通報單產生器</h2>
+<div class="item">
+  <h3>初報／續報／結報格式</h3>
+  <p>依工研院區域聯防通報欄位（事故單位、發生時間、事件類別、事故描述、事故等級、傷亡說明）產生通報文字，可複製貼上使用。本工具為輔助格式，正式通報請以工研院公安通報系統為準。</p>
+  <style>
+    .report-form label{display:block;font-size:13px;color:#64748b;margin:12px 0 4px;}
+    .report-form input,.report-form select,.report-form textarea{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px;background:#fff;color:#243447;}
+    .report-form textarea{min-height:70px;}
+  </style>
+  <div class="report-form">
+    <label>通報別</label>
+    <select id="r-type">
+      <option>初報</option>
+      <option>續報</option>
+      <option>結報</option>
+    </select>
+    <label>園區</label>
+    <select id="r-park">
+      <option>大武崙產業園區</option>
+      <option>瑞芳產業園區</option>
+    </select>
+    <label>事故單位（公司／工廠名稱）</label>
+    <input id="r-unit" type="text" placeholder="例：○○股份有限公司">
+    <label>事故發生時間</label>
+    <input id="r-time" type="datetime-local">
+    <label>事件類別</label>
+    <select id="r-category">
+      <option>工廠火災</option>
+      <option>爆炸</option>
+      <option>化學品洩漏</option>
+      <option>毒性化學物質事故</option>
+      <option>空氣污染</option>
+      <option>廢水污染</option>
+      <option>異味</option>
+      <option>工安事故</option>
+      <option>天然災害</option>
+      <option>其他</option>
+    </select>
+    <label>事故等級</label>
+    <select id="r-level">
+      <option>待確認</option>
+      <option>綠級（單廠事故）</option>
+      <option>黃級</option>
+      <option>橙級</option>
+      <option>紅級（跨區影響）</option>
+    </select>
+    <label>傷亡說明</label>
+    <input id="r-casualty" type="text" placeholder="例：無人員傷亡／1人輕傷送醫">
+    <label>事故描述</label>
+    <textarea id="r-desc" placeholder="例：廠房2樓冒出濃煙，火勢延燒中，已疏散員工"></textarea>
+    <label>處置情形／請求支援</label>
+    <textarea id="r-action" placeholder="例：已通報119，消防隊到場灌救，請求鄰近廠商支援泡沫滅火劑"></textarea>
+    <label>通報人</label>
+    <input id="r-reporter" type="text" placeholder="例：服務中心 值班人員 ○○○">
+    <button id="r-generate" type="button"
+      style="margin-top:14px;padding:10px 18px;border:0;border-radius:8px;background:#dc2626;color:#fff;font-size:15px;font-weight:bold;">
+      產生通報單
+    </button>
+    <button id="r-copy" type="button"
+      style="margin-top:14px;margin-left:8px;padding:10px 18px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;font-weight:bold;">
+      複製通報文字
+    </button>
+    <label>通報單內容</label>
+    <textarea id="r-output" readonly style="min-height:190px;" placeholder="按「產生通報單」後，內容會出現在這裡"></textarea>
+    <p id="r-status" style="margin-top:8px;"></p>
+  </div>
+</div>
+
+<script>
+(function () {
+  function val(id) { return document.getElementById(id).value.trim(); }
+  function fmtTime(v) {
+    if (!v) return "（未填）";
+    var d = new Date(v);
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return d.getFullYear() + "/" + p(d.getMonth() + 1) + "/" + p(d.getDate()) +
+      " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+  document.getElementById("r-generate").addEventListener("click", function () {
+    var lines = [
+      "【公安通報－" + val("r-type") + "】",
+      "園區：" + val("r-park"),
+      "事故單位：" + (val("r-unit") || "（未填）"),
+      "發生時間：" + fmtTime(val("r-time")),
+      "事件類別：" + val("r-category"),
+      "事故等級：" + val("r-level"),
+      "傷亡說明：" + (val("r-casualty") || "（未填）"),
+      "事故描述：" + (val("r-desc") || "（未填）"),
+      "處置情形／請求支援：" + (val("r-action") || "（未填）"),
+      "通報人：" + (val("r-reporter") || "（未填）"),
+      "通報時間：" + new Date().toLocaleString("zh-TW")
+    ];
+    document.getElementById("r-output").value = lines.join("\n");
+    document.getElementById("r-status").textContent = "通報單已產生，可複製貼上到簡訊或通報系統。";
+  });
+  document.getElementById("r-copy").addEventListener("click", async function () {
+    var out = document.getElementById("r-output");
+    if (!out.value) {
+      document.getElementById("r-status").textContent = "請先按「產生通報單」。";
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(out.value);
+      document.getElementById("r-status").textContent = "已複製通報文字。";
+    } catch (e) {
+      out.select();
+      document.getElementById("r-status").textContent = "已選取內容，請長按複製。";
+    }
+  });
+})();
+</script>
+
 </div>
 
 <footer>
