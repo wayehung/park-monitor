@@ -171,13 +171,28 @@ async function fetchAllIncidents(fetchFn = fetch, sleep = (ms) => new Promise((r
 }
 
 // src/water.js
-var WATER_URL = "http://60.248.166.117/php/Real.php";
+var WATER_URLS = [
+  "http://60.248.166.117.nip.io/php/Real.php",
+  "http://60-248-166-117.sslip.io/php/Real.php",
+  "http://60.248.166.117/php/Real.php"
+];
 var WATER_THRESHOLDS = { phLow: 6.3, phHigh: 7.3, ssHigh: 14 };
 async function fetchWater(fetchImpl = fetch) {
-  const res = await fetchImpl(WATER_URL, { headers: { "user-agent": "park-monitor-push/1.1" } });
-  if (!res.ok)
-    throw new Error("water source HTTP " + res.status);
-  const text = (await res.text()).replace(/^﻿/, "");
+  let lastError;
+  for (const url of WATER_URLS) {
+    try {
+      const res = await fetchImpl(url, { headers: { "user-agent": "park-monitor-push/1.1" } });
+      if (!res.ok)
+        throw new Error("water source HTTP " + res.status);
+      return parseWater(await res.text());
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError || new Error("water source unavailable");
+}
+function parseWater(raw) {
+  const text = raw.replace(/^﻿/, "");
   const data = JSON.parse(text);
   const d = data.D01 || {};
   return {
