@@ -156,6 +156,11 @@ footer {
   </div>
 
   </div>
+  <div class="item" id="water-card">
+    <h3>💧 大武崙放流水質（D01）</h3>
+    <p id="water-values">載入中…</p>
+    <p style="font-size:13px;color:#475569;">標準：pH 6.3–7.3、SS ≤ 14 mg/L，超標自動推播通知（每 5 分鐘檢查）</p>
+  </div>
 
   <h2 class="section-title">🚨 重大事故新聞查詢</h2>
   <div id="news-links">
@@ -587,7 +592,7 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
 <footer>
   產業園區災害監控中心<br>
   資訊供查詢參考，重大事故請以主管機關公告為準。<br>
-  作者：wayehung｜最後更新：2026-12-18｜版本 v1.1<br>
+  作者：wayehung｜最後更新：2026-12-19｜版本 v1.2<br>
   <a href="https://github.com/wayehung/park-monitor#優化紀錄" target="_blank" style="color:#0759ae;">版本更新說明</a>
 </footer>
 
@@ -775,6 +780,43 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
   if (sel) sel.addEventListener("change", updateMarquee);
   updateMarquee();
   setInterval(updateMarquee, 10 * 60 * 1000);
+})();
+</script>
+
+<script>
+// 大武崙放流水質：pH / COD / SS（經推播後端 /water 代理，每分鐘更新）
+(function () {
+  function visible() {
+    var sel = document.getElementById("area-park");
+    return !sel || sel.value === "__default__" || sel.value.includes("大武崙");
+  }
+  async function updateWater() {
+    var card = document.getElementById("water-card");
+    if (!card) return;
+    card.style.display = visible() ? "block" : "none";
+    if (!visible()) return;
+    try {
+      var res = await fetch("https://park-monitor-push.aihnohoshi.workers.dev/water");
+      var data = await res.json();
+      var w = data.water;
+      if (!w) throw new Error("no data");
+      function mark(v, bad) { return '<b style="color:' + (bad ? "#dc2626" : "#15803d") + '">' + v + "</b>"; }
+      var phBad = w.ph < 6.3 || w.ph > 7.3;
+      var ssBad = w.ss > 14;
+      var time = new Date(w.at).toLocaleTimeString("zh-TW", { hour12: false });
+      document.getElementById("water-values").innerHTML =
+        "pH：" + mark(w.ph, phBad) + "　COD：" + mark(w.cod + " mg/L", false) +
+        "　SS：" + mark(w.ss + " mg/L", ssBad) +
+        ((phBad || ssBad) ? '　<span style="color:#dc2626;font-weight:bold;">⚠️ 超標</span>' : '　<span style="color:#15803d;">✅ 正常</span>') +
+        '<br><span style="font-size:13px;color:#475569;">更新時間 ' + time + "</span>";
+    } catch (e) {
+      document.getElementById("water-values").textContent = "水質資料暫時無法取得";
+    }
+  }
+  var sel = document.getElementById("area-park");
+  if (sel) sel.addEventListener("change", updateWater);
+  updateWater();
+  setInterval(updateWater, 60 * 1000);
 })();
 </script>
 

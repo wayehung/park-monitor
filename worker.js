@@ -170,7 +170,84 @@ async function fetchAllIncidents(fetchFn = fetch, sleep = (ms) => new Promise((r
   return { incidents: [...byId.values()], errors };
 }
 
+// src/water.js
+var WATER_URL = "http://60.248.166.117/php/Real.php";
+var WATER_THRESHOLDS = { phLow: 6.3, phHigh: 7.3, ssHigh: 14 };
+async function fetchWater(fetchImpl = fetch) {
+  const res = await fetchImpl(WATER_URL, { headers: { "user-agent": "park-monitor-push/1.1" } });
+  if (!res.ok)
+    throw new Error("water source HTTP " + res.status);
+  const text = (await res.text()).replace(/^﻿/, "");
+  const data = JSON.parse(text);
+  const d = data.D01 || {};
+  return {
+    ph: parseFloat(d.pH),
+    cod: parseFloat(d.COD),
+    ss: parseFloat(d.SS),
+    temp: parseFloat(d.Temp),
+    ec: parseFloat(d.EC),
+    flowHour: parseFloat(d.Flow_hour),
+    at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function waterAlerts(w) {
+  const alerts = [];
+  if (Number.isFinite(w.ph) && w.ph < WATER_THRESHOLDS.phLow)
+    alerts.push({ key: "ph-low", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 pH \u904E\u4F4E\uFF1A${w.ph}\uFF08\u6A19\u6E96 \u2265 ${WATER_THRESHOLDS.phLow}\uFF09` });
+  if (Number.isFinite(w.ph) && w.ph > WATER_THRESHOLDS.phHigh)
+    alerts.push({ key: "ph-high", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 pH \u904E\u9AD8\uFF1A${w.ph}\uFF08\u6A19\u6E96 \u2264 ${WATER_THRESHOLDS.phHigh}\uFF09` });
+  if (Number.isFinite(w.ss) && w.ss > WATER_THRESHOLDS.ssHigh)
+    alerts.push({ key: "ss-high", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 SS \u904E\u9AD8\uFF1A${w.ss} mg/L\uFF08\u6A19\u6E96 \u2264 ${WATER_THRESHOLDS.ssHigh}\uFF09` });
+  return alerts;
+}
+
 // src/poll.js
+async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, now = /* @__PURE__ */ new Date(), log = console }) {
+  let water;
+  try {
+    water = await fetchWater(fetchFn);
+  } catch (e) {
+    log.warn(`[water] \u6293\u53D6\u5931\u6557: ${e && e.message || e}`);
+    return { ok: false, pushed: 0 };
+  }
+  await kv.put("meta:last-water", JSON.stringify(water));
+  const alerts = waterAlerts(water);
+  let state = {};
+  try {
+    state = JSON.parse(await kv.get("meta:water-alert-state") || "{}");
+  } catch (e) {
+  }
+  const targets = subscriptions.filter((s) => {
+    const parks = s.subscription.parks;
+    return !parks || (parks.keywords || []).some((k) => k.includes("\u5927\u6B66\u5D19"));
+  });
+  let pushed = 0;
+  const nextState = {};
+  for (const a of alerts) {
+    nextState[a.key] = state[a.key] || now.toISOString();
+    if (state[a.key])
+      continue;
+    const item = {
+      id: `water:${a.key}:${now.toISOString()}`,
+      title: a.title,
+      body: `\u653E\u6D41(D01) pH ${water.ph}\uFF5CCOD ${water.cod} mg/L\uFF5CSS ${water.ss} mg/L`,
+      url: "https://wayehung.github.io/park-monitor/",
+      source: "water"
+    };
+    try {
+      const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
+      prev.unshift({ id: item.id, title: item.title, body: item.body, url: item.url, source: "water", at: now.toISOString() });
+      await kv.put("meta:last-incidents", JSON.stringify(prev.slice(0, 20)));
+    } catch (e) {
+    }
+    if (sendTo)
+      for (const t of targets)
+        pushed += (await sendTo(item, t)).sent;
+    log.info(`[water] \u7570\u5E38\u63A8\u64AD ${a.key} pushed=${pushed}`);
+  }
+  await kv.put("meta:water-alert-state", JSON.stringify(nextState));
+  return { ok: true, water, alerts: alerts.map((a) => a.key), pushed };
+}
 var SEEN_TTL_SEC = 7 * 24 * 3600;
 var INIT_KEY = "meta:initialized";
 async function runPoll({ kv, sendToAll, sendTo, subscriptions = [], fetchFn = fetch, sleep, now = /* @__PURE__ */ new Date(), config = CONFIG, log = console }) {
@@ -467,6 +544,19 @@ async function handleFetch(request, env) {
     const subs = await listSubscriptions(env.SUBSCRIPTIONS);
     return json(request, { ok: true, time: (/* @__PURE__ */ new Date()).toISOString(), subscriptions: subs.length });
   }
+  if (request.method === "GET" && url.pathname === "/water") {
+    try {
+      const water = await fetchWater();
+      return json(request, { ok: true, water, alerts: waterAlerts(water).map((a) => a.title), thresholds: WATER_THRESHOLDS });
+    } catch (e) {
+      let water = null;
+      try {
+        water = JSON.parse(await env.SUBSCRIPTIONS.get("meta:last-water") || "null");
+      } catch (e2) {
+      }
+      return json(request, { ok: false, water, error: "water source unavailable" }, water ? 200 : 502);
+    }
+  }
   if (request.method === "GET" && url.pathname === "/alerts") {
     let items = [];
     try {
@@ -535,31 +625,29 @@ var src_default = {
   fetch: handleFetch,
   async scheduled(event, env, ctx) {
     const subs = await listSubscriptions(env.SUBSCRIPTIONS);
-    ctx.waitUntil(
-      runPoll({
-        kv: env.SUBSCRIPTIONS,
-        subscriptions: subs,
-        sendTo: async (item, { kvKey, subscription }) => {
-          const payload = JSON.stringify({
-            title: item.source === "ncdr" ? `\u26A0\uFE0F ${item.title}` : "\u{1F6A8} \u5712\u5340\u4E8B\u6545\u901A\u5831",
-            body: (item.body || item.title).slice(0, 180),
-            url: item.url || SITE_URL,
-            tag: item.id
-          });
-          try {
-            const res = await sendWebPush({ subscription, payload, vapid: await getVapid(env) });
-            if (res.status === 404 || res.status === 410) {
-              await env.SUBSCRIPTIONS.delete(kvKey);
-              return { sent: 0, removed: 1 };
-            }
-            return { sent: res.ok || res.status === 201 ? 1 : 0, removed: 0 };
-          } catch (e) {
-            console.warn(`[push] \u767C\u9001\u5931\u6557: ${e && e.message || e}`);
-            return { sent: 0, removed: 0 };
-          }
+    const sendTo = async (item, { kvKey, subscription }) => {
+      const payload = JSON.stringify({
+        title: item.source === "water" ? item.title : item.source === "ncdr" ? `\u26A0\uFE0F ${item.title}` : "\u{1F6A8} \u5712\u5340\u4E8B\u6545\u901A\u5831",
+        body: (item.body || item.title).slice(0, 180),
+        url: item.url || SITE_URL,
+        tag: item.id
+      });
+      try {
+        const res = await sendWebPush({ subscription, payload, vapid: await getVapid(env) });
+        if (res.status === 404 || res.status === 410) {
+          await env.SUBSCRIPTIONS.delete(kvKey);
+          return { sent: 0, removed: 1 };
         }
-      }).then((r) => console.info(`[cron] fetched=${r.fetched} matched=${r.matched} pushed=${r.pushed} seeded=${r.seeded}`))
-    );
+        return { sent: res.ok || res.status === 201 ? 1 : 0, removed: 0 };
+      } catch (e) {
+        console.warn(`[push] \u767C\u9001\u5931\u6557: ${e && e.message || e}`);
+        return { sent: 0, removed: 0 };
+      }
+    };
+    ctx.waitUntil(Promise.all([
+      runPoll({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo }).then((r) => console.info(`[cron] fetched=${r.fetched} matched=${r.matched} pushed=${r.pushed} seeded=${r.seeded}`)),
+      runWaterCheck({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo }).then((r) => console.info(`[cron-water] ok=${r.ok} alerts=${(r.alerts || []).join(",")} pushed=${r.pushed}`))
+    ]));
   }
 };
 export {
