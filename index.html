@@ -160,6 +160,7 @@ footer {
     <h3>💧 大武崙放流水質（D01）</h3>
     <p id="water-values">載入中…</p>
     <p style="font-size:13px;color:#475569;">標準：pH 6.3–7.3、SS ≤ 14 mg/L，超標自動推播通知（每 5 分鐘檢查）</p>
+    <div id="water-daily" style="margin-top:8px;font-size:14px;"></div>
   </div>
 
   <h2 class="section-title">🚨 重大事故新聞查詢</h2>
@@ -818,6 +819,21 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
         "　SS：" + mark(w.ss + " mg/L", ssBad) +
         ((phBad || ssBad) ? '　<span style="color:#dc2626;font-weight:bold;">⚠️ 超標</span>' : '　<span style="color:#15803d;">✅ 正常</span>') +
         '<br><span style="font-size:13px;color:#475569;">更新時間 ' + time + "</span>";
+      var dailyEl = document.getElementById("water-daily");
+      var events = (data.daily && data.daily.events) || [];
+      function fmt(iso) {
+        if (!iso) return "尚未恢復";
+        var d = new Date(iso);
+        return d.toLocaleTimeString("zh-TW", { hour12: false, hour: "2-digit", minute: "2-digit" });
+      }
+      if (!events.length) {
+        dailyEl.innerHTML = '<b>今日異常彙整：</b><span style="color:#15803d;">今日尚無異常</span>';
+      } else {
+        dailyEl.innerHTML = "<b>今日異常彙整（" + events.length + " 次）：</b><br>" + events.map(function (e) {
+          return "⚠️ " + fmt(e.at) + " " + e.label +
+            "（pH " + e.ph + "｜COD " + e.cod + "｜SS " + e.ss + "）→ 恢復正常：" + fmt(e.recoveredAt);
+        }).join("<br>");
+      }
     } catch (e) {
       document.getElementById("water-values").textContent = "水質資料暫時無法取得";
     }

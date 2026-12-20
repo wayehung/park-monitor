@@ -218,6 +218,19 @@ function waterAlerts(w) {
 
 // src/poll.js
 var WATER_FAIL_LIMIT = 3;
+function taipeiDate(now) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(now);
+}
+async function loadDaily(kv, now) {
+  const today = taipeiDate(now);
+  try {
+    const d = JSON.parse(await kv.get("meta:water-daily") || "null");
+    if (d && d.date === today)
+      return d;
+  } catch (e) {
+  }
+  return { date: today, events: [] };
+}
 async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, now = /* @__PURE__ */ new Date(), log = console }) {
   const targets = subscriptions.filter((s) => {
     const parks = s.subscription.parks;
@@ -304,6 +317,17 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
       const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
       prev.unshift({ id: item.id, title: item.title, body: item.body, url: item.url, source: "water", at: now.toISOString() });
       await kv.put("meta:last-incidents", JSON.stringify(prev.slice(0, 20)));
+      const daily = await loadDaily(kv, now);
+      daily.events.push({
+        key: a.key,
+        label: a.title.replace(/^⚠️\s*/, ""),
+        ph: water.ph,
+        cod: water.cod,
+        ss: water.ss,
+        at: now.toISOString(),
+        recoveredAt: null
+      });
+      await kv.put("meta:water-daily", JSON.stringify(daily));
     } catch (e) {
     }
     if (sendTo)
@@ -326,6 +350,17 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
       const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
       prev.unshift({ id: item.id, title: item.title, body: item.body, url: item.url, source: "water", at: now.toISOString() });
       await kv.put("meta:last-incidents", JSON.stringify(prev.slice(0, 20)));
+    } catch (e) {
+    }
+    try {
+      const daily = await loadDaily(kv, now);
+      for (let i = daily.events.length - 1; i >= 0; i--) {
+        if (daily.events[i].key === key && !daily.events[i].recoveredAt) {
+          daily.events[i].recoveredAt = now.toISOString();
+          break;
+        }
+      }
+      await kv.put("meta:water-daily", JSON.stringify(daily));
     } catch (e) {
     }
     log.info(`[water] ${key} \u5DF2\u6062\u5FA9\u6B63\u5E38\uFF0C\u8A18\u9304\u6062\u5FA9\u6642\u9593`);
@@ -632,7 +667,15 @@ async function handleFetch(request, env) {
   if (request.method === "GET" && url.pathname === "/water") {
     try {
       const water = await fetchWater();
-      return json(request, { ok: true, water, alerts: waterAlerts(water).map((a) => a.title), thresholds: WATER_THRESHOLDS });
+      let daily = null;
+      try {
+        daily = JSON.parse(await env.SUBSCRIPTIONS.get("meta:water-daily") || "null");
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(/* @__PURE__ */ new Date());
+        if (!daily || daily.date !== today)
+          daily = { date: today, events: [] };
+      } catch (e) {
+      }
+      return json(request, { ok: true, water, alerts: waterAlerts(water).map((a) => a.title), thresholds: WATER_THRESHOLDS, daily });
     } catch (e) {
       let water = null;
       try {
