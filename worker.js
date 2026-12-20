@@ -1,4 +1,4 @@
-// src/sources.js
+// worker/src/sources.js
 var CONFIG = {
   // 監控區域關鍵字（標題或摘要需含其一）
   areaKeywords: ["\u5927\u6B66\u5D19", "\u745E\u82B3", "\u5B89\u6A02\u5340", "\u7522\u696D\u5712\u5340", "\u5DE5\u696D\u5340"],
@@ -170,7 +170,7 @@ async function fetchAllIncidents(fetchFn = fetch, sleep = (ms) => new Promise((r
   return { incidents: [...byId.values()], errors };
 }
 
-// src/water.js
+// worker/src/water.js
 var WATER_URLS = [
   "http://60.248.166.117.nip.io/php/Real.php",
   "http://60-248-166-117.sslip.io/php/Real.php",
@@ -216,14 +216,69 @@ function waterAlerts(w) {
   return alerts;
 }
 
-// src/poll.js
+// worker/src/poll.js
+var WATER_FAIL_LIMIT = 3;
 async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, now = /* @__PURE__ */ new Date(), log = console }) {
+  const targets = subscriptions.filter((s) => {
+    const parks = s.subscription.parks;
+    return !parks || (parks.keywords || []).some((k) => k.includes("\u5927\u6B66\u5D19"));
+  });
+  const pushToTargets = async (item) => {
+    let sent = 0;
+    try {
+      const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
+      prev.unshift({ id: item.id, title: item.title, body: item.body, url: item.url, source: "water", at: now.toISOString() });
+      await kv.put("meta:last-incidents", JSON.stringify(prev.slice(0, 20)));
+    } catch (e) {
+    }
+    if (sendTo)
+      for (const t of targets)
+        sent += (await sendTo(item, t)).sent;
+    return sent;
+  };
   let water;
   try {
     water = await fetchWater(fetchFn);
+    if (!Number.isFinite(water.ph) || !Number.isFinite(water.ss))
+      throw new Error("water values missing");
   } catch (e) {
     log.warn(`[water] \u6293\u53D6\u5931\u6557: ${e && e.message || e}`);
-    return { ok: false, pushed: 0 };
+    let fail = {};
+    try {
+      fail = JSON.parse(await kv.get("meta:water-fail-state") || "{}");
+    } catch (err) {
+    }
+    fail.count = (fail.count || 0) + 1;
+    let pushed2 = 0;
+    if (fail.count >= WATER_FAIL_LIMIT && !fail.notifiedAt) {
+      fail.notifiedAt = now.toISOString();
+      pushed2 = await pushToTargets({
+        id: `water:source-down:${now.toISOString()}`,
+        title: "\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41\u6C34\u8CEA\u76E3\u63A7\u4E2D\u65B7",
+        body: `\u5DF2\u9023\u7E8C ${fail.count} \u6B21\u6293\u4E0D\u5230\u653E\u6D41(D01)\u5373\u6642\u8CC7\u6599\uFF0CpH\uFF0FSS \u8D85\u6A19\u63A8\u64AD\u66AB\u6642\u7121\u6CD5\u5224\u65B7\uFF0C\u8ACB\u7559\u610F\u6C34\u8CEA\u9801\u9762`,
+        url: "https://wayehung.github.io/park-monitor/",
+        source: "water"
+      });
+      log.warn(`[water] \u4F86\u6E90\u4E2D\u65B7\u63A8\u64AD pushed=${pushed2}`);
+    }
+    await kv.put("meta:water-fail-state", JSON.stringify(fail));
+    return { ok: false, pushed: pushed2, failCount: fail.count };
+  }
+  let recoveredPushed = 0;
+  try {
+    const fail = JSON.parse(await kv.get("meta:water-fail-state") || "{}");
+    if (fail.notifiedAt) {
+      recoveredPushed = await pushToTargets({
+        id: `water:source-recovered:${now.toISOString()}`,
+        title: "\u2705 \u5927\u6B66\u5D19\u653E\u6D41\u6C34\u8CEA\u76E3\u63A7\u5DF2\u6062\u5FA9",
+        body: `\u653E\u6D41(D01) pH ${water.ph}\uFF5CCOD ${water.cod} mg/L\uFF5CSS ${water.ss} mg/L\uFF0C\u8D85\u6A19\u63A8\u64AD\u6062\u5FA9\u5224\u65B7`,
+        url: "https://wayehung.github.io/park-monitor/",
+        source: "water"
+      });
+    }
+    if (fail.count)
+      await kv.put("meta:water-fail-state", "{}");
+  } catch (e) {
   }
   await kv.put("meta:last-water", JSON.stringify(water));
   const alerts = waterAlerts(water);
@@ -232,11 +287,7 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
     state = JSON.parse(await kv.get("meta:water-alert-state") || "{}");
   } catch (e) {
   }
-  const targets = subscriptions.filter((s) => {
-    const parks = s.subscription.parks;
-    return !parks || (parks.keywords || []).some((k) => k.includes("\u5927\u6B66\u5D19"));
-  });
-  let pushed = 0;
+  let pushed = recoveredPushed;
   const nextState = {};
   for (const a of alerts) {
     nextState[a.key] = state[a.key] || now.toISOString();
@@ -336,7 +387,7 @@ async function listSubscriptions(kv) {
   return subs;
 }
 
-// src/webpush.js
+// worker/src/webpush.js
 function base64UrlEncode(bytes) {
   const bin = String.fromCharCode(...new Uint8Array(bytes));
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -466,7 +517,7 @@ async function sendWebPush({ subscription, payload, vapid, ttlSec = 3600, urgenc
   });
 }
 
-// src/index.js
+// worker/src/index.js
 var ALLOWED_ORIGIN = "https://wayehung.github.io";
 var SITE_URL = "https://wayehung.github.io/park-monitor/";
 function corsHeaders(request) {
