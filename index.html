@@ -159,8 +159,19 @@ footer {
   <div class="item" id="water-card">
     <h3>💧 大武崙放流水質（D01）</h3>
     <p id="water-values">載入中…</p>
-    <p style="font-size:13px;color:#475569;">標準：pH 6.3–7.3、SS ≤ 14 mg/L，超標自動推播通知（每 5 分鐘檢查）</p>
+    <p id="water-standard" style="font-size:13px;color:#475569;">標準：pH 6.3–7.3、SS ≤ 14 mg/L、COD ≤ 100 mg/L，超標自動推播通知（每 5 分鐘檢查）</p>
     <div id="water-daily" style="margin-top:8px;font-size:14px;"></div>
+    <details style="margin-top:10px;">
+      <summary style="cursor:pointer;font-size:14px;">⚙️ 設定水質標準</summary>
+      <div style="margin-top:8px;font-size:14px;line-height:2;">
+        pH 下限 <input id="th-ph-low" type="number" step="0.1" min="0" max="14" style="width:64px;">
+        上限 <input id="th-ph-high" type="number" step="0.1" min="0" max="14" style="width:64px;"><br>
+        SS 上限 <input id="th-ss" type="number" step="1" min="1" style="width:64px;"> mg/L　
+        COD 上限 <input id="th-cod" type="number" step="1" min="1" style="width:64px;"> mg/L<br>
+        <button id="th-save" type="button" style="padding:8px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:bold;">儲存標準</button>
+        <span id="th-status" style="margin-left:8px;"></span>
+      </div>
+    </details>
   </div>
 
   <h2 class="section-title">🚨 重大事故新聞查詢</h2>
@@ -811,13 +822,23 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
       var w = data.water;
       if (!w) throw new Error("no data");
       function mark(v, bad) { return '<b style="color:' + (bad ? "#dc2626" : "#15803d") + '">' + v + "</b>"; }
-      var phBad = w.ph < 6.3 || w.ph > 7.3;
-      var ssBad = w.ss > 14;
+      var th = data.thresholds || { phLow: 6.3, phHigh: 7.3, ssHigh: 14, codHigh: 100 };
+      var phBad = w.ph < th.phLow || w.ph > th.phHigh;
+      var ssBad = w.ss > th.ssHigh;
+      var codBad = w.cod > th.codHigh;
+      document.getElementById("water-standard").textContent =
+        "標準：pH " + th.phLow + "–" + th.phHigh + "、SS ≤ " + th.ssHigh + " mg/L、COD ≤ " + th.codHigh + " mg/L，超標自動推播通知（每 5 分鐘檢查）";
+      if (document.activeElement.tagName !== "INPUT") {
+        document.getElementById("th-ph-low").value = th.phLow;
+        document.getElementById("th-ph-high").value = th.phHigh;
+        document.getElementById("th-ss").value = th.ssHigh;
+        document.getElementById("th-cod").value = th.codHigh;
+      }
       var time = new Date(w.at).toLocaleTimeString("zh-TW", { hour12: false });
       document.getElementById("water-values").innerHTML =
-        "pH：" + mark(w.ph, phBad) + "　COD：" + mark(w.cod + " mg/L", false) +
+        "pH：" + mark(w.ph, phBad) + "　COD：" + mark(w.cod + " mg/L", codBad) +
         "　SS：" + mark(w.ss + " mg/L", ssBad) +
-        ((phBad || ssBad) ? '　<span style="color:#dc2626;font-weight:bold;">⚠️ 超標</span>' : '　<span style="color:#15803d;">✅ 正常</span>') +
+        ((phBad || ssBad || codBad) ? '　<span style="color:#dc2626;font-weight:bold;">⚠️ 超標</span>' : '　<span style="color:#15803d;">✅ 正常</span>') +
         '<br><span style="font-size:13px;color:#475569;">更新時間 ' + time + "</span>";
       var dailyEl = document.getElementById("water-daily");
       var events = (data.daily && data.daily.events) || [];
@@ -845,6 +866,31 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
   if (sel) sel.addEventListener("change", updateWater);
   updateWater();
   setInterval(updateWater, 60 * 1000);
+  document.getElementById("th-save").addEventListener("click", async function () {
+    var status = document.getElementById("th-status");
+    var body = {
+      phLow: parseFloat(document.getElementById("th-ph-low").value),
+      phHigh: parseFloat(document.getElementById("th-ph-high").value),
+      ssHigh: parseFloat(document.getElementById("th-ss").value),
+      codHigh: parseFloat(document.getElementById("th-cod").value),
+    };
+    if (!(body.phLow < body.phHigh) || body.ssHigh <= 0 || body.codHigh <= 0) {
+      status.textContent = "⚠️ 數值不正確：pH 下限需小於上限，SS／COD 需大於 0";
+      return;
+    }
+    status.textContent = "儲存中…";
+    try {
+      var res = await fetch("https://park-monitor-push.aihnohoshi.workers.dev/thresholds", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      var data = await res.json();
+      if (!data.ok) throw new Error("save failed");
+      status.textContent = "✅ 已儲存，推播與顯示同步套用新標準";
+      updateWater();
+    } catch (e) {
+      status.textContent = "⚠️ 儲存失敗，請稍後再試";
+    }
+  });
 })();
 </script>
 

@@ -176,7 +176,7 @@ var WATER_URLS = [
   "http://60-248-166-117.sslip.io/php/Real.php",
   "http://60.248.166.117/php/Real.php"
 ];
-var WATER_THRESHOLDS = { phLow: 6.3, phHigh: 7.3, ssHigh: 14 };
+var WATER_THRESHOLDS = { phLow: 6.3, phHigh: 7.3, ssHigh: 14, codHigh: 100 };
 async function fetchWater(fetchImpl = fetch) {
   let lastError;
   for (const url of WATER_URLS) {
@@ -205,14 +205,30 @@ function parseWater(raw) {
     at: (/* @__PURE__ */ new Date()).toISOString()
   };
 }
-function waterAlerts(w) {
+function validateThresholds(t) {
+  if (!t || typeof t !== "object")
+    return null;
+  const phLow = Number(t.phLow), phHigh = Number(t.phHigh);
+  const ssHigh = Number(t.ssHigh), codHigh = Number(t.codHigh);
+  if (![phLow, phHigh, ssHigh, codHigh].every(Number.isFinite))
+    return null;
+  if (phLow < 0 || phHigh > 14 || phLow >= phHigh)
+    return null;
+  if (ssHigh <= 0 || ssHigh > 1e4 || codHigh <= 0 || codHigh > 1e4)
+    return null;
+  return { phLow, phHigh, ssHigh, codHigh };
+}
+function waterAlerts(w, thresholds = WATER_THRESHOLDS) {
+  const t = { ...WATER_THRESHOLDS, ...thresholds };
   const alerts = [];
-  if (Number.isFinite(w.ph) && w.ph < WATER_THRESHOLDS.phLow)
-    alerts.push({ key: "ph-low", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 pH \u904E\u4F4E\uFF1A${w.ph}\uFF08\u6A19\u6E96 \u2265 ${WATER_THRESHOLDS.phLow}\uFF09` });
-  if (Number.isFinite(w.ph) && w.ph > WATER_THRESHOLDS.phHigh)
-    alerts.push({ key: "ph-high", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 pH \u904E\u9AD8\uFF1A${w.ph}\uFF08\u6A19\u6E96 \u2264 ${WATER_THRESHOLDS.phHigh}\uFF09` });
-  if (Number.isFinite(w.ss) && w.ss > WATER_THRESHOLDS.ssHigh)
-    alerts.push({ key: "ss-high", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 SS \u904E\u9AD8\uFF1A${w.ss} mg/L\uFF08\u6A19\u6E96 \u2264 ${WATER_THRESHOLDS.ssHigh}\uFF09` });
+  if (Number.isFinite(w.ph) && w.ph < t.phLow)
+    alerts.push({ key: "ph-low", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 pH \u904E\u4F4E\uFF1A${w.ph}\uFF08\u6A19\u6E96 \u2265 ${t.phLow}\uFF09` });
+  if (Number.isFinite(w.ph) && w.ph > t.phHigh)
+    alerts.push({ key: "ph-high", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 pH \u904E\u9AD8\uFF1A${w.ph}\uFF08\u6A19\u6E96 \u2264 ${t.phHigh}\uFF09` });
+  if (Number.isFinite(w.ss) && w.ss > t.ssHigh)
+    alerts.push({ key: "ss-high", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 SS \u904E\u9AD8\uFF1A${w.ss} mg/L\uFF08\u6A19\u6E96 \u2264 ${t.ssHigh}\uFF09` });
+  if (Number.isFinite(w.cod) && w.cod > t.codHigh)
+    alerts.push({ key: "cod-high", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 COD \u904E\u9AD8\uFF1A${w.cod} mg/L\uFF08\u6A19\u6E96 \u2264 ${t.codHigh}\uFF09` });
   return alerts;
 }
 
@@ -347,7 +363,7 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
         pushed += (await sendTo(item, t)).sent;
     log.info(`[water] \u7570\u5E38\u63A8\u64AD ${a.key} pushed=${pushed}`);
   }
-  const LABELS = { "ph-low": "pH \u904E\u4F4E", "ph-high": "pH \u904E\u9AD8", "ss-high": "SS \u904E\u9AD8" };
+  const LABELS = { "ph-low": "pH \u904E\u4F4E", "ph-high": "pH \u904E\u9AD8", "ss-high": "SS \u904E\u9AD8", "cod-high": "COD \u904E\u9AD8" };
   for (const key of Object.keys(state)) {
     if (nextState[key])
       continue;
@@ -689,7 +705,12 @@ async function handleFetch(request, env) {
         }
       } catch (e) {
       }
-      return json(request, { ok: true, water, alerts: waterAlerts(water).map((a) => a.title), thresholds: WATER_THRESHOLDS, daily });
+      let thresholds = WATER_THRESHOLDS;
+      try {
+        thresholds = validateThresholds(JSON.parse(await env.SUBSCRIPTIONS.get("meta:water-thresholds") || "null")) || WATER_THRESHOLDS;
+      } catch (e) {
+      }
+      return json(request, { ok: true, water, alerts: waterAlerts(water, thresholds).map((a) => a.title), thresholds, daily });
     } catch (e) {
       let water = null;
       try {
@@ -698,6 +719,19 @@ async function handleFetch(request, env) {
       }
       return json(request, { ok: false, water, error: "water source unavailable" }, water ? 200 : 502);
     }
+  }
+  if (request.method === "POST" && url.pathname === "/thresholds") {
+    let body;
+    try {
+      body = await request.json();
+    } catch (e) {
+      return json(request, { error: "invalid json" }, 400);
+    }
+    const thresholds = validateThresholds(body);
+    if (!thresholds)
+      return json(request, { error: "invalid thresholds" }, 400);
+    await env.SUBSCRIPTIONS.put("meta:water-thresholds", JSON.stringify(thresholds));
+    return json(request, { ok: true, thresholds });
   }
   if (request.method === "GET" && url.pathname === "/alerts") {
     let items = [];
