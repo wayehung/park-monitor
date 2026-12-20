@@ -1,4 +1,4 @@
-// worker/src/sources.js
+// src/sources.js
 var CONFIG = {
   // 監控區域關鍵字（標題或摘要需含其一）
   areaKeywords: ["\u5927\u6B66\u5D19", "\u745E\u82B3", "\u5B89\u6A02\u5340", "\u7522\u696D\u5712\u5340", "\u5DE5\u696D\u5340"],
@@ -170,7 +170,7 @@ async function fetchAllIncidents(fetchFn = fetch, sleep = (ms) => new Promise((r
   return { incidents: [...byId.values()], errors };
 }
 
-// worker/src/water.js
+// src/water.js
 var WATER_URLS = [
   "http://60.248.166.117.nip.io/php/Real.php",
   "http://60-248-166-117.sslip.io/php/Real.php",
@@ -216,7 +216,7 @@ function waterAlerts(w) {
   return alerts;
 }
 
-// worker/src/poll.js
+// src/poll.js
 var WATER_FAIL_LIMIT = 3;
 async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, now = /* @__PURE__ */ new Date(), log = console }) {
   const targets = subscriptions.filter((s) => {
@@ -311,6 +311,25 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
         pushed += (await sendTo(item, t)).sent;
     log.info(`[water] \u7570\u5E38\u63A8\u64AD ${a.key} pushed=${pushed}`);
   }
+  const LABELS = { "ph-low": "pH \u904E\u4F4E", "ph-high": "pH \u904E\u9AD8", "ss-high": "SS \u904E\u9AD8" };
+  for (const key of Object.keys(state)) {
+    if (nextState[key])
+      continue;
+    const item = {
+      id: `water:${key}-recovered:${now.toISOString()}`,
+      title: `\u2705 \u5927\u6B66\u5D19\u653E\u6D41${LABELS[key] || ""}\u5DF2\u6062\u5FA9\u6B63\u5E38`,
+      body: `\u653E\u6D41(D01) pH ${water.ph}\uFF5CCOD ${water.cod} mg/L\uFF5CSS ${water.ss} mg/L\uFF08\u7570\u5E38\u767C\u751F\u65BC ${state[key]}\uFF09`,
+      url: "https://wayehung.github.io/park-monitor/",
+      source: "water"
+    };
+    try {
+      const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
+      prev.unshift({ id: item.id, title: item.title, body: item.body, url: item.url, source: "water", at: now.toISOString() });
+      await kv.put("meta:last-incidents", JSON.stringify(prev.slice(0, 20)));
+    } catch (e) {
+    }
+    log.info(`[water] ${key} \u5DF2\u6062\u5FA9\u6B63\u5E38\uFF0C\u8A18\u9304\u6062\u5FA9\u6642\u9593`);
+  }
   await kv.put("meta:water-alert-state", JSON.stringify(nextState));
   return { ok: true, water, alerts: alerts.map((a) => a.key), pushed };
 }
@@ -387,7 +406,7 @@ async function listSubscriptions(kv) {
   return subs;
 }
 
-// worker/src/webpush.js
+// src/webpush.js
 function base64UrlEncode(bytes) {
   const bin = String.fromCharCode(...new Uint8Array(bytes));
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -517,7 +536,7 @@ async function sendWebPush({ subscription, payload, vapid, ttlSec = 3600, urgenc
   });
 }
 
-// worker/src/index.js
+// src/index.js
 var ALLOWED_ORIGIN = "https://wayehung.github.io";
 var SITE_URL = "https://wayehung.github.io/park-monitor/";
 function corsHeaders(request) {

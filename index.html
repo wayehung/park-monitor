@@ -766,7 +766,16 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
         return info.keywords.some(function (k) { return text.includes(k); });
       });
       if (items.length) {
-        items.slice(0, 3).forEach(function (i) { parts.push("🚨 監控通報：" + i.title); });
+        items.slice(0, 3).forEach(function (i) {
+          var when = "";
+          if (i.at) {
+            var d = new Date(i.at);
+            var label = i.title.includes("已恢復") ? "恢復時間" : "發生時間";
+            when = "（" + label + " " + (d.getMonth() + 1) + "/" + d.getDate() + " " +
+              d.toLocaleTimeString("zh-TW", { hour12: false, hour: "2-digit", minute: "2-digit" }) + "）";
+          }
+          parts.push((i.source === "water" ? "💧 " : "🚨 監控通報：") + i.title + when);
+        });
       } else {
         parts.push("✅ 目前監控區域無新的事故通報");
       }
