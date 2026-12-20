@@ -824,7 +824,10 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
       function fmt(iso) {
         if (!iso) return "尚未恢復";
         var d = new Date(iso);
-        return d.toLocaleTimeString("zh-TW", { hour12: false, hour: "2-digit", minute: "2-digit" });
+        var t = d.toLocaleTimeString("zh-TW", { hour12: false, hour: "2-digit", minute: "2-digit" });
+        // 跨午夜帶過來的異常：標明發生日期，避免誤認成今天
+        var sameDay = d.toDateString() === new Date().toDateString();
+        return sameDay ? t : (d.getMonth() + 1) + "/" + d.getDate() + " " + t;
       }
       if (!events.length) {
         dailyEl.innerHTML = '<b>今日異常彙整：</b><span style="color:#15803d;">今日尚無異常</span>';

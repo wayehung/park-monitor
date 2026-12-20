@@ -227,6 +227,14 @@ async function loadDaily(kv, now) {
     const d = JSON.parse(await kv.get("meta:water-daily") || "null");
     if (d && d.date === today)
       return d;
+    if (d && Array.isArray(d.events)) {
+      const carried = d.events.filter((e) => e && !e.recoveredAt);
+      if (carried.length) {
+        const daily = { date: today, events: carried };
+        await kv.put("meta:water-daily", JSON.stringify(daily));
+        return daily;
+      }
+    }
   } catch (e) {
   }
   return { date: today, events: [] };
@@ -294,6 +302,10 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
   } catch (e) {
   }
   await kv.put("meta:last-water", JSON.stringify(water));
+  try {
+    await loadDaily(kv, now);
+  } catch (e) {
+  }
   const alerts = waterAlerts(water);
   let state = {};
   try {
@@ -671,8 +683,10 @@ async function handleFetch(request, env) {
       try {
         daily = JSON.parse(await env.SUBSCRIPTIONS.get("meta:water-daily") || "null");
         const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(/* @__PURE__ */ new Date());
-        if (!daily || daily.date !== today)
-          daily = { date: today, events: [] };
+        if (!daily || daily.date !== today) {
+          const carried = daily && Array.isArray(daily.events) ? daily.events.filter((e) => e && !e.recoveredAt) : [];
+          daily = { date: today, events: carried };
+        }
       } catch (e) {
       }
       return json(request, { ok: true, water, alerts: waterAlerts(water).map((a) => a.title), thresholds: WATER_THRESHOLDS, daily });
