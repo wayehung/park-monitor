@@ -322,7 +322,12 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
     await loadDaily(kv, now);
   } catch (e) {
   }
-  const alerts = waterAlerts(water);
+  let thresholds = WATER_THRESHOLDS;
+  try {
+    thresholds = validateThresholds(JSON.parse(await kv.get("meta:water-thresholds") || "null")) || WATER_THRESHOLDS;
+  } catch (e) {
+  }
+  const alerts = waterAlerts(water, thresholds);
   let state = {};
   try {
     state = JSON.parse(await kv.get("meta:water-alert-state") || "{}");
