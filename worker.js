@@ -611,11 +611,6 @@ async function sendWebPush({ subscription, payload, vapid, ttlSec = 3600, urgenc
 // src/index.js
 var ALLOWED_ORIGIN = "https://wayehung.github.io";
 var SITE_URL = "https://wayehung.github.io/park-monitor/";
-var THRESHOLD_CODE_HASH = "aca29513bb8b9e66b85043f92de5b5f7e2d30d7b3c7789bcae50867513483445";
-async function sha256Hex(text) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 function corsHeaders(request) {
   const origin = request.headers.get("origin");
   if (origin !== ALLOWED_ORIGIN)
@@ -737,10 +732,6 @@ async function handleFetch(request, env) {
   if (request.method === "POST" && url.pathname === "/thresholds") {
     if (request.headers.get("origin") !== ALLOWED_ORIGIN) {
       return json(request, { error: "origin not allowed" }, 403);
-    }
-    const code = request.headers.get("x-threshold-code") || "";
-    if (await sha256Hex(code) !== THRESHOLD_CODE_HASH) {
-      return json(request, { error: "unauthorized" }, 401);
     }
     let body;
     try {
