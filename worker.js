@@ -271,15 +271,6 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
     if (sendTo)
       for (const t of targets)
         sent += (await sendTo(item, t)).sent;
-    try {
-      const barkKey = await kv.get("meta:bark-key");
-      if (barkKey) {
-        const url = "https://api.day.app/" + barkKey + "/" + encodeURIComponent(item.title) + "/" + encodeURIComponent(item.body || "") + "?group=" + encodeURIComponent("\u5712\u5340\u76E3\u63A7");
-        await fetchFn(url);
-      }
-    } catch (e) {
-      log.warn(`[bark] \u767C\u9001\u5931\u6557: ${e && e.message || e}`);
-    }
     return sent;
   };
   let water;
@@ -744,21 +735,6 @@ async function handleFetch(request, env) {
       return json(request, { error: "invalid thresholds" }, 400);
     await env.SUBSCRIPTIONS.put("meta:water-thresholds", JSON.stringify(thresholds));
     return json(request, { ok: true, thresholds });
-  }
-  if (request.method === "POST" && url.pathname === "/bark-key") {
-    const existing = await env.SUBSCRIPTIONS.get("meta:bark-key");
-    if (existing)
-      return json(request, { error: "bark key already set" }, 409);
-    let body;
-    try {
-      body = await request.json();
-    } catch (e) {
-      return json(request, { error: "invalid json" }, 400);
-    }
-    if (!body || typeof body.key !== "string" || !/^[A-Za-z0-9]{16,64}$/.test(body.key))
-      return json(request, { error: "invalid key" }, 400);
-    await env.SUBSCRIPTIONS.put("meta:bark-key", body.key);
-    return json(request, { ok: true });
   }
   if (request.method === "GET" && url.pathname === "/alerts") {
     let items = [];
