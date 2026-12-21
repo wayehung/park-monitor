@@ -271,6 +271,15 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
     if (sendTo)
       for (const t of targets)
         sent += (await sendTo(item, t)).sent;
+    try {
+      const barkKey = await kv.get("meta:bark-key");
+      if (barkKey) {
+        const url = "https://api.day.app/" + barkKey + "/" + encodeURIComponent(item.title) + "/" + encodeURIComponent(item.body || "") + "?group=" + encodeURIComponent("\u5712\u5340\u76E3\u63A7");
+        await fetchFn(url);
+      }
+    } catch (e) {
+      log.warn(`[bark] \u767C\u9001\u5931\u6557: ${e && e.message || e}`);
+    }
     return sent;
   };
   let water;
@@ -347,9 +356,6 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
       source: "water"
     };
     try {
-      const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
-      prev.unshift({ id: item.id, title: item.title, body: item.body, url: item.url, source: "water", at: now.toISOString() });
-      await kv.put("meta:last-incidents", JSON.stringify(prev.slice(0, 20)));
       const daily = await loadDaily(kv, now);
       daily.events.push({
         key: a.key,
@@ -363,9 +369,7 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
       await kv.put("meta:water-daily", JSON.stringify(daily));
     } catch (e) {
     }
-    if (sendTo)
-      for (const t of targets)
-        pushed += (await sendTo(item, t)).sent;
+    pushed += await pushToTargets(item);
     log.info(`[water] \u7570\u5E38\u63A8\u64AD ${a.key} pushed=${pushed}`);
   }
   const LABELS = { "ph-low": "pH \u904E\u4F4E", "ph-high": "pH \u904E\u9AD8", "ss-high": "SS \u904E\u9AD8", "cod-high": "COD \u904E\u9AD8" };
@@ -607,6 +611,11 @@ async function sendWebPush({ subscription, payload, vapid, ttlSec = 3600, urgenc
 // src/index.js
 var ALLOWED_ORIGIN = "https://wayehung.github.io";
 var SITE_URL = "https://wayehung.github.io/park-monitor/";
+var THRESHOLD_CODE_HASH = "aca29513bb8b9e66b85043f92de5b5f7e2d30d7b3c7789bcae50867513483445";
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 function corsHeaders(request) {
   const origin = request.headers.get("origin");
   if (origin !== ALLOWED_ORIGIN)
@@ -614,7 +623,7 @@ function corsHeaders(request) {
   return {
     "access-control-allow-origin": ALLOWED_ORIGIN,
     "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
+    "access-control-allow-headers": "content-type, x-threshold-code",
     vary: "Origin"
   };
 }
@@ -726,6 +735,13 @@ async function handleFetch(request, env) {
     }
   }
   if (request.method === "POST" && url.pathname === "/thresholds") {
+    if (request.headers.get("origin") !== ALLOWED_ORIGIN) {
+      return json(request, { error: "origin not allowed" }, 403);
+    }
+    const code = request.headers.get("x-threshold-code") || "";
+    if (await sha256Hex(code) !== THRESHOLD_CODE_HASH) {
+      return json(request, { error: "unauthorized" }, 401);
+    }
     let body;
     try {
       body = await request.json();
@@ -737,6 +753,21 @@ async function handleFetch(request, env) {
       return json(request, { error: "invalid thresholds" }, 400);
     await env.SUBSCRIPTIONS.put("meta:water-thresholds", JSON.stringify(thresholds));
     return json(request, { ok: true, thresholds });
+  }
+  if (request.method === "POST" && url.pathname === "/bark-key") {
+    const existing = await env.SUBSCRIPTIONS.get("meta:bark-key");
+    if (existing)
+      return json(request, { error: "bark key already set" }, 409);
+    let body;
+    try {
+      body = await request.json();
+    } catch (e) {
+      return json(request, { error: "invalid json" }, 400);
+    }
+    if (!body || typeof body.key !== "string" || !/^[A-Za-z0-9]{16,64}$/.test(body.key))
+      return json(request, { error: "invalid key" }, 400);
+    await env.SUBSCRIPTIONS.put("meta:bark-key", body.key);
+    return json(request, { ok: true });
   }
   if (request.method === "GET" && url.pathname === "/alerts") {
     let items = [];
