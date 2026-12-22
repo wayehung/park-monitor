@@ -773,7 +773,12 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
     try {
       var ares = await fetch("https://park-monitor-push.aihnohoshi.workers.dev/alerts");
       var adata = await ares.json();
+      // 跑馬燈異常警報每日更新：只顯示今天（台北時間）的通報，昨天的自動消失
+      var todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date());
       var items = (adata.items || []).filter(function (i) {
+        if (!i.at) return false;
+        var dayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date(i.at));
+        if (dayStr !== todayStr) return false;
         var text = (i.title || "") + (i.body || "");
         return info.keywords.some(function (k) { return text.includes(k); });
       });
