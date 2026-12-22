@@ -1,3 +1,6 @@
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
 // src/sources.js
 var CONFIG = {
   // 監控區域關鍵字（標題或摘要需含其一）
@@ -38,13 +41,15 @@ var CONFIG = {
 };
 var NFA_URL = "https://www.nfa.gov.tw/cht/index.php?code=list&ids=22";
 var NCDR_COUNTIES = ["\u57FA\u9686\u5E02", "\u65B0\u5317\u5E02"];
-var ncdrUrl = (county) => `https://alerts.ncdr.nat.gov.tw/RssAtomFeed.ashx?County=${encodeURIComponent(county)}`;
+var ncdrUrl = /* @__PURE__ */ __name((county) => `https://alerts.ncdr.nat.gov.tw/RssAtomFeed.ashx?County=${encodeURIComponent(county)}`, "ncdrUrl");
 function decodeEntities(s) {
   return s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, " ").replace(/&#x200b;/gi, "").replace(/​/g, "");
 }
+__name(decodeEntities, "decodeEntities");
 function stripTags(s) {
   return decodeEntities(s.replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
 }
+__name(stripTags, "stripTags");
 function parseRocDate(s) {
   const m = s && s.match(/(\d{2,3})-(\d{1,2})-(\d{1,2})/);
   if (!m)
@@ -52,6 +57,7 @@ function parseRocDate(s) {
   const year = Number(m[1]) + 1911;
   return /* @__PURE__ */ new Date(`${year}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}T00:00:00+08:00`);
 }
+__name(parseRocDate, "parseRocDate");
 function parseCapDate(s) {
   if (!s)
     return null;
@@ -67,6 +73,7 @@ function parseCapDate(s) {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? null : d;
 }
+__name(parseCapDate, "parseCapDate");
 function parseNfaList(html) {
   const items = [];
   const rowRe = /<a\s+href="(https:\/\/www\.nfa\.gov\.tw\/[^"]*article_id=(\d+)[^"]*)"[^>]*>(.*?)<\/a>[\s\S]{0,300}?(\d{2,3}-\d{1,2}-\d{1,2})/g;
@@ -86,13 +93,14 @@ function parseNfaList(html) {
   }
   return items;
 }
+__name(parseNfaList, "parseNfaList");
 function parseNcdrAtom(xml, county) {
   const items = [];
   const entryRe = /<entry>([\s\S]*?)<\/entry>/g;
-  const pick = (block, tag) => {
+  const pick = /* @__PURE__ */ __name((block, tag) => {
     const mm = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
     return mm ? stripTags(mm[1]) : "";
-  };
+  }, "pick");
   let m;
   while ((m = entryRe.exec(xml)) !== null) {
     const block = m[1];
@@ -118,7 +126,8 @@ function parseNcdrAtom(xml, county) {
   }
   return items;
 }
-var includesAny = (text, words) => words.some((w) => text.includes(w));
+__name(parseNcdrAtom, "parseNcdrAtom");
+var includesAny = /* @__PURE__ */ __name((text, words) => words.some((w) => text.includes(w)), "includesAny");
 function matchesFilter(item, config = CONFIG, area = null) {
   const text = `${item.title} ${item.body || ""}`;
   const areaKeywords = area && area.keywords && area.keywords.length ? area.keywords : config.areaKeywords;
@@ -133,6 +142,7 @@ function matchesFilter(item, config = CONFIG, area = null) {
   }
   return includesAny(text, areaKeywords) && includesAny(text, config.incidentKeywords);
 }
+__name(matchesFilter, "matchesFilter");
 function isRecent(item, now = /* @__PURE__ */ new Date(), config = CONFIG) {
   if (!item.publishedAt || Number.isNaN(item.publishedAt.getTime()))
     return false;
@@ -143,6 +153,7 @@ function isRecent(item, now = /* @__PURE__ */ new Date(), config = CONFIG) {
     return false;
   return true;
 }
+__name(isRecent, "isRecent");
 async function fetchAllIncidents(fetchFn = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), counties = NCDR_COUNTIES) {
   const headers = { "user-agent": "park-monitor-push/1.0 (+https://wayehung.github.io/park-monitor/)" };
   const results = [];
@@ -169,6 +180,7 @@ async function fetchAllIncidents(fetchFn = fetch, sleep = (ms) => new Promise((r
   const byId = new Map(results.map((i) => [i.id, i]));
   return { incidents: [...byId.values()], errors };
 }
+__name(fetchAllIncidents, "fetchAllIncidents");
 
 // src/water.js
 var WATER_URLS = [
@@ -191,6 +203,7 @@ async function fetchWater(fetchImpl = fetch) {
   }
   throw lastError || new Error("water source unavailable");
 }
+__name(fetchWater, "fetchWater");
 function parseWater(raw) {
   const text = raw.replace(/^﻿/, "");
   const data = JSON.parse(text);
@@ -205,6 +218,7 @@ function parseWater(raw) {
     at: (/* @__PURE__ */ new Date()).toISOString()
   };
 }
+__name(parseWater, "parseWater");
 function validateThresholds(t) {
   if (!t || typeof t !== "object")
     return null;
@@ -218,6 +232,7 @@ function validateThresholds(t) {
     return null;
   return { phLow, phHigh, ssHigh, codHigh };
 }
+__name(validateThresholds, "validateThresholds");
 function waterAlerts(w, thresholds = WATER_THRESHOLDS) {
   const t = { ...WATER_THRESHOLDS, ...thresholds };
   const alerts = [];
@@ -231,12 +246,14 @@ function waterAlerts(w, thresholds = WATER_THRESHOLDS) {
     alerts.push({ key: "cod-high", title: `\u26A0\uFE0F \u5927\u6B66\u5D19\u653E\u6D41 COD \u904E\u9AD8\uFF1A${w.cod} mg/L\uFF08\u6A19\u6E96 \u2264 ${t.codHigh}\uFF09` });
   return alerts;
 }
+__name(waterAlerts, "waterAlerts");
 
 // src/poll.js
 var WATER_FAIL_LIMIT = 3;
 function taipeiDate(now) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(now);
 }
+__name(taipeiDate, "taipeiDate");
 async function loadDaily(kv, now) {
   const today = taipeiDate(now);
   try {
@@ -255,12 +272,13 @@ async function loadDaily(kv, now) {
   }
   return { date: today, events: [] };
 }
+__name(loadDaily, "loadDaily");
 async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, now = /* @__PURE__ */ new Date(), log = console }) {
   const targets = subscriptions.filter((s) => {
     const parks = s.subscription.parks;
     return !parks || (parks.keywords || []).some((k) => k.includes("\u5927\u6B66\u5D19"));
   });
-  const pushToTargets = async (item) => {
+  const pushToTargets = /* @__PURE__ */ __name(async (item) => {
     let sent = 0;
     try {
       const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
@@ -272,7 +290,7 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
       for (const t of targets)
         sent += (await sendTo(item, t)).sent;
     return sent;
-  };
+  }, "pushToTargets");
   let water;
   try {
     water = await fetchWater(fetchFn);
@@ -396,6 +414,7 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
   await kv.put("meta:water-alert-state", JSON.stringify(nextState));
   return { ok: true, water, alerts: alerts.map((a) => a.key), pushed };
 }
+__name(runWaterCheck, "runWaterCheck");
 var SEEN_TTL_SEC = 7 * 24 * 3600;
 var INIT_KEY = "meta:initialized";
 async function runPoll({ kv, sendToAll, sendTo, subscriptions = [], fetchFn = fetch, sleep, now = /* @__PURE__ */ new Date(), config = CONFIG, log = console }) {
@@ -403,6 +422,66 @@ async function runPoll({ kv, sendToAll, sendTo, subscriptions = [], fetchFn = fe
   const { incidents, errors } = await fetchAllIncidents(fetchFn, sleep, counties.length ? counties : void 0);
   for (const e of errors)
     log.warn(`[poll] \u4F86\u6E90\u5931\u6557 ${e.source}: ${e.error}`);
+  const SOURCE_FAIL_LIMIT = 3;
+  const SOURCE_LABELS = { nfa: "\u6D88\u9632\u7F72\u707D\u60C5\u8A0A\u606F" };
+  const sourceLabel = /* @__PURE__ */ __name((s) => SOURCE_LABELS[s] || `NCDR \u6C11\u751F\u793A\u8B66\uFF08${s.replace(/^ncdr:/, "")}\uFF09`, "sourceLabel");
+  const expectedSources = ["nfa", ...(counties.length ? counties : ["\u57FA\u9686\u5E02", "\u65B0\u5317\u5E02"]).map((c) => `ncdr:${c}`)];
+  const failedSources = new Set(errors.map((e) => e.source));
+  let sourcePushed = 0;
+  const pushSystem = /* @__PURE__ */ __name(async (item) => {
+    try {
+      const prev = JSON.parse(await kv.get("meta:last-incidents") || "[]");
+      prev.unshift({ id: item.id, title: item.title, body: item.body, url: item.url, source: "system", at: now.toISOString() });
+      await kv.put("meta:last-incidents", JSON.stringify(prev.slice(0, 20)));
+    } catch (e) {
+    }
+    if (subscriptions.length && sendTo) {
+      let sent = 0;
+      for (const s of subscriptions)
+        sent += (await sendTo(item, s)).sent;
+      return sent;
+    }
+    return sendToAll ? (await sendToAll(item)).sent : 0;
+  }, "pushSystem");
+  try {
+    let state = {};
+    try {
+      state = JSON.parse(await kv.get("meta:source-fail-state") || "{}");
+    } catch (e) {
+    }
+    for (const src of expectedSources) {
+      if (failedSources.has(src)) {
+        const st = state[src] || {};
+        st.count = (st.count || 0) + 1;
+        if (st.count >= SOURCE_FAIL_LIMIT && !st.notifiedAt) {
+          st.notifiedAt = now.toISOString();
+          sourcePushed += await pushSystem({
+            id: `system:source-down:${src}:${now.toISOString()}`,
+            title: `\u26A0\uFE0F ${sourceLabel(src)}\u76E3\u63A7\u4E2D\u65B7`,
+            body: `\u5DF2\u9023\u7E8C ${st.count} \u6B21\u6293\u4E0D\u5230${sourceLabel(src)}\uFF0C\u4E8B\u6545\u63A8\u64AD\u66AB\u6642\u7121\u6CD5\u5224\u65B7\uFF0C\u8ACB\u7559\u610F\u5B98\u65B9\u8CC7\u8A0A`,
+            url: "https://wayehung.github.io/park-monitor/",
+            source: "system"
+          });
+          log.warn(`[poll] ${src} \u4F86\u6E90\u4E2D\u65B7\u63A8\u64AD pushed=${sourcePushed}`);
+        }
+        state[src] = st;
+      } else if (state[src]) {
+        if (state[src].notifiedAt) {
+          sourcePushed += await pushSystem({
+            id: `system:source-recovered:${src}:${now.toISOString()}`,
+            title: `\u2705 ${sourceLabel(src)}\u76E3\u63A7\u5DF2\u6062\u5FA9`,
+            body: `${sourceLabel(src)}\u5DF2\u6062\u5FA9\u6293\u53D6\uFF0C\u4E8B\u6545\u63A8\u64AD\u6062\u5FA9\u5224\u65B7`,
+            url: "https://wayehung.github.io/park-monitor/",
+            source: "system"
+          });
+        }
+        delete state[src];
+      }
+    }
+    await kv.put("meta:source-fail-state", JSON.stringify(state));
+  } catch (e) {
+    log.warn(`[poll] \u4F86\u6E90\u4E2D\u65B7\u72C0\u614B\u8655\u7406\u5931\u6557: ${e && e.message || e}`);
+  }
   const initialized = await kv.get(INIT_KEY);
   const matched = incidents.filter((i) => subscriptions.length ? subscriptions.some((s) => matchesFilter(i, config, s.subscription.parks)) : matchesFilter(i, config));
   let pushed = 0;
@@ -448,8 +527,9 @@ async function runPoll({ kv, sendToAll, sendTo, subscriptions = [], fetchFn = fe
   }
   if (!initialized)
     await kv.put(INIT_KEY, now.toISOString());
-  return { fetched: incidents.length, matched: matched.length, pushed, seeded: initialized ? 0 : seeded, errors };
+  return { fetched: incidents.length, matched: matched.length, pushed: pushed + sourcePushed, seeded: initialized ? 0 : seeded, errors };
 }
+__name(runPoll, "runPoll");
 async function listSubscriptions(kv) {
   const subs = [];
   let cursor;
@@ -468,12 +548,14 @@ async function listSubscriptions(kv) {
   } while (cursor);
   return subs;
 }
+__name(listSubscriptions, "listSubscriptions");
 
 // src/webpush.js
 function base64UrlEncode(bytes) {
   const bin = String.fromCharCode(...new Uint8Array(bytes));
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
+__name(base64UrlEncode, "base64UrlEncode");
 function base64UrlDecode(str) {
   const pad = "=".repeat((4 - str.length % 4) % 4);
   const bin = atob(str.replace(/-/g, "+").replace(/_/g, "/") + pad);
@@ -482,8 +564,9 @@ function base64UrlDecode(str) {
     out[i] = bin.charCodeAt(i);
   return out;
 }
+__name(base64UrlDecode, "base64UrlDecode");
 var enc = new TextEncoder();
-var concat = (...arrays) => {
+var concat = /* @__PURE__ */ __name((...arrays) => {
   const total = arrays.reduce((n, a) => n + a.length, 0);
   const out = new Uint8Array(total);
   let off = 0;
@@ -492,7 +575,7 @@ var concat = (...arrays) => {
     off += a.length;
   }
   return out;
-};
+}, "concat");
 async function importVapidPrivateKey(publicKeyB64, privateKeyB64) {
   const pub = base64UrlDecode(publicKeyB64);
   if (pub.length !== 65 || pub[0] !== 4)
@@ -511,6 +594,7 @@ async function importVapidPrivateKey(publicKeyB64, privateKeyB64) {
     ["sign"]
   );
 }
+__name(importVapidPrivateKey, "importVapidPrivateKey");
 async function createVapidJwt({ endpoint, subject, publicKey, privateKey, expiresInSec = 12 * 3600, now = Date.now() }) {
   const aud = new URL(endpoint).origin;
   const header = base64UrlEncode(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
@@ -528,6 +612,7 @@ async function createVapidJwt({ endpoint, subject, publicKey, privateKey, expire
   );
   return `${signingInput}.${base64UrlEncode(signature)}`;
 }
+__name(createVapidJwt, "createVapidJwt");
 async function hkdf(salt, ikm, info, length) {
   const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
@@ -537,6 +622,7 @@ async function hkdf(salt, ikm, info, length) {
   );
   return new Uint8Array(bits);
 }
+__name(hkdf, "hkdf");
 async function encryptPayload({ subscription, payload }) {
   const uaPublic = base64UrlDecode(subscription.keys.p256dh);
   const authSecret = base64UrlDecode(subscription.keys.auth);
@@ -578,6 +664,7 @@ async function encryptPayload({ subscription, payload }) {
   new DataView(rs.buffer).setUint32(0, 4096);
   return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, ciphertext);
 }
+__name(encryptPayload, "encryptPayload");
 async function sendWebPush({ subscription, payload, vapid, ttlSec = 3600, urgency = "high", fetchFn = fetch }) {
   const body = await encryptPayload({ subscription, payload });
   const jwt = await createVapidJwt({
@@ -598,6 +685,7 @@ async function sendWebPush({ subscription, payload, vapid, ttlSec = 3600, urgenc
     body
   });
 }
+__name(sendWebPush, "sendWebPush");
 
 // src/index.js
 var ALLOWED_ORIGIN = "https://wayehung.github.io";
@@ -613,17 +701,20 @@ function corsHeaders(request) {
     vary: "Origin"
   };
 }
+__name(corsHeaders, "corsHeaders");
 function json(request, data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: { "content-type": "application/json; charset=utf-8", ...corsHeaders(request) }
   });
 }
+__name(json, "json");
 async function subscriptionKvKey(endpoint) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
   const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
   return `sub:${hex}`;
 }
+__name(subscriptionKvKey, "subscriptionKvKey");
 function validateSubscription(sub) {
   if (!sub || typeof sub.endpoint !== "string")
     return "\u7F3A\u5C11 endpoint";
@@ -640,6 +731,7 @@ function validateSubscription(sub) {
   }
   return null;
 }
+__name(validateSubscription, "validateSubscription");
 async function getVapid(env) {
   const subject = env.VAPID_SUBJECT || SITE_URL;
   if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
@@ -661,6 +753,7 @@ async function getVapid(env) {
   await env.SUBSCRIPTIONS.put("meta:vapid", JSON.stringify(keys));
   return { ...keys, subject };
 }
+__name(getVapid, "getVapid");
 async function broadcast(env, payloadObject) {
   const subs = await listSubscriptions(env.SUBSCRIPTIONS);
   const payload = JSON.stringify(payloadObject);
@@ -683,6 +776,7 @@ async function broadcast(env, payloadObject) {
   }
   return { sent, removed, total: subs.length };
 }
+__name(broadcast, "broadcast");
 async function handleFetch(request, env) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
@@ -800,13 +894,14 @@ async function handleFetch(request, env) {
   }
   return json(request, { error: "not found" }, 404);
 }
+__name(handleFetch, "handleFetch");
 var src_default = {
   fetch: handleFetch,
   async scheduled(event, env, ctx) {
     const subs = await listSubscriptions(env.SUBSCRIPTIONS);
-    const sendTo = async (item, { kvKey, subscription }) => {
+    const sendTo = /* @__PURE__ */ __name(async (item, { kvKey, subscription }) => {
       const payload = JSON.stringify({
-        title: item.source === "water" ? item.title : item.source === "ncdr" ? `\u26A0\uFE0F ${item.title}` : "\u{1F6A8} \u5712\u5340\u4E8B\u6545\u901A\u5831",
+        title: item.source === "water" || item.source === "system" ? item.title : item.source === "ncdr" ? `\u26A0\uFE0F ${item.title}` : "\u{1F6A8} \u5712\u5340\u4E8B\u6545\u901A\u5831",
         body: (item.body || item.title).slice(0, 180),
         url: item.url || SITE_URL,
         tag: item.id
@@ -822,7 +917,7 @@ var src_default = {
         console.warn(`[push] \u767C\u9001\u5931\u6557: ${e && e.message || e}`);
         return { sent: 0, removed: 0 };
       }
-    };
+    }, "sendTo");
     ctx.waitUntil(Promise.all([
       runPoll({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo }).then((r) => console.info(`[cron] fetched=${r.fetched} matched=${r.matched} pushed=${r.pushed} seeded=${r.seeded}`)),
       runWaterCheck({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo }).then((r) => console.info(`[cron-water] ok=${r.ok} alerts=${(r.alerts || []).join(",")} pushed=${r.pushed}`))
@@ -835,3 +930,4 @@ export {
   subscriptionKvKey,
   validateSubscription
 };
+//# sourceMappingURL=index.js.map
