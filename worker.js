@@ -423,6 +423,7 @@ async function runPoll({ kv, sendToAll, sendTo, subscriptions = [], fetchFn = fe
   for (const e of errors)
     log.warn(`[poll] \u4F86\u6E90\u5931\u6557 ${e.source}: ${e.error}`);
   const SOURCE_FAIL_LIMIT = 3;
+  const SOURCE_NOTIFY_COOLDOWN_MS = 6 * 3600 * 1e3;
   const SOURCE_LABELS = { nfa: "\u6D88\u9632\u7F72\u707D\u60C5\u8A0A\u606F" };
   const sourceLabel = /* @__PURE__ */ __name((s) => SOURCE_LABELS[s] || `NCDR \u6C11\u751F\u793A\u8B66\uFF08${s.replace(/^ncdr:/, "")}\uFF09`, "sourceLabel");
   const expectedSources = ["nfa", ...(counties.length ? counties : ["\u57FA\u9686\u5E02", "\u65B0\u5317\u5E02"]).map((c) => `ncdr:${c}`)];
@@ -455,18 +456,27 @@ async function runPoll({ kv, sendToAll, sendTo, subscriptions = [], fetchFn = fe
         st.count = (st.count || 0) + 1;
         if (st.count >= SOURCE_FAIL_LIMIT && !st.notifiedAt) {
           st.notifiedAt = now.toISOString();
-          sourcePushed += await pushSystem({
-            id: `system:source-down:${src}:${now.toISOString()}`,
-            title: `\u26A0\uFE0F ${sourceLabel(src)}\u76E3\u63A7\u4E2D\u65B7`,
-            body: `\u5DF2\u9023\u7E8C ${st.count} \u6B21\u6293\u4E0D\u5230${sourceLabel(src)}\uFF0C\u4E8B\u6545\u63A8\u64AD\u66AB\u6642\u7121\u6CD5\u5224\u65B7\uFF0C\u8ACB\u7559\u610F\u5B98\u65B9\u8CC7\u8A0A`,
-            url: "https://wayehung.github.io/park-monitor/",
-            source: "system"
-          });
-          log.warn(`[poll] ${src} \u4F86\u6E90\u4E2D\u65B7\u63A8\u64AD pushed=${sourcePushed}`);
+          const last = st.lastNotifiedAt ? Date.parse(st.lastNotifiedAt) : NaN;
+          if (Number.isFinite(last) && now.getTime() - last < SOURCE_NOTIFY_COOLDOWN_MS) {
+            st.pushed = false;
+            log.warn(`[poll] ${src} \u4F86\u6E90\u518D\u6B21\u4E2D\u65B7\uFF0C\u51B7\u537B\u671F\u5167\u4E0D\u91CD\u8907\u63A8\u64AD`);
+          } else {
+            st.pushed = true;
+            st.lastNotifiedAt = now.toISOString();
+            sourcePushed += await pushSystem({
+              id: `system:source-down:${src}:${now.toISOString()}`,
+              title: `\u26A0\uFE0F ${sourceLabel(src)}\u76E3\u63A7\u4E2D\u65B7`,
+              body: `\u5DF2\u9023\u7E8C ${st.count} \u6B21\u6293\u4E0D\u5230${sourceLabel(src)}\uFF0C\u4E8B\u6545\u63A8\u64AD\u66AB\u6642\u7121\u6CD5\u5224\u65B7\uFF0C\u8ACB\u7559\u610F\u5B98\u65B9\u8CC7\u8A0A`,
+              url: "https://wayehung.github.io/park-monitor/",
+              source: "system"
+            });
+            log.warn(`[poll] ${src} \u4F86\u6E90\u4E2D\u65B7\u63A8\u64AD pushed=${sourcePushed}`);
+          }
         }
         state[src] = st;
       } else if (state[src]) {
-        if (state[src].notifiedAt) {
+        const prev = state[src];
+        if (prev.notifiedAt && prev.pushed !== false) {
           sourcePushed += await pushSystem({
             id: `system:source-recovered:${src}:${now.toISOString()}`,
             title: `\u2705 ${sourceLabel(src)}\u76E3\u63A7\u5DF2\u6062\u5FA9`,
@@ -475,7 +485,10 @@ async function runPoll({ kv, sendToAll, sendTo, subscriptions = [], fetchFn = fe
             source: "system"
           });
         }
-        delete state[src];
+        if (prev.lastNotifiedAt)
+          state[src] = { count: 0, lastNotifiedAt: prev.lastNotifiedAt };
+        else
+          delete state[src];
       }
     }
     await kv.put("meta:source-fail-state", JSON.stringify(state));
@@ -930,4 +943,3 @@ export {
   subscriptionKvKey,
   validateSubscription
 };
-//# sourceMappingURL=index.js.map
