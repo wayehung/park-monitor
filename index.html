@@ -174,6 +174,18 @@ footer {
     </details>
   </div>
 
+  <h2 class="section-title">🧪 加藥機紀錄</h2>
+  <div class="item" id="dosing-card">
+    <p style="font-size:14px;color:#475569;margin-top:0;">記錄加藥機 A／B 啟動與停止時間。紀錄存在這台裝置（localStorage），不上傳後端、不與他人共享；換手機或清除瀏覽資料會消失。</p>
+    <div id="dosing-machines"></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+      <button id="dosing-copy-today" type="button" style="flex:1;min-width:160px;padding:14px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-size:17px;font-weight:bold;">📋 複製今日紀錄</button>
+    </div>
+    <p id="dosing-status" style="font-size:14px;margin:8px 0 0;"></p>
+    <h3 style="margin:18px 0 8px;">歷史紀錄（最近 50 筆）</h3>
+    <div id="dosing-history" style="font-size:15px;line-height:1.7;"></div>
+  </div>
+
   <h2 class="section-title">🚨 重大事故新聞查詢</h2>
   <div id="news-links">
 
@@ -604,7 +616,7 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
 <footer>
   產業園區災害監控中心<br>
   資訊供查詢參考，重大事故請以主管機關公告為準。<br>
-  作者：wayehung｜最後更新：2026-12-19｜版本 v1.2<br>
+  作者：wayehung｜最後更新：2026-12-29｜版本 v1.3<br>
   <a href="https://github.com/wayehung/park-monitor#優化紀錄" target="_blank" style="color:#0759ae;">版本更新說明</a>
 </footer>
 
@@ -906,6 +918,129 @@ function updateClock(){
 }
 updateClock();
 setInterval(updateClock, 1000);
+</script>
+
+<script>
+// 加藥機 A/B 啟動與停止紀錄（本機 localStorage，不上傳後端）
+(function () {
+  var KEY = "park-monitor-dosing-v1";
+  var MACHINES = ["A", "B"];
+  function load() {
+    try {
+      var d = JSON.parse(localStorage.getItem(KEY) || "{}");
+      if (!Array.isArray(d.records)) d.records = [];
+      return d;
+    } catch (e) { return { records: [] }; }
+  }
+  function save(d) {
+    // 保留最近 50 筆，且不刪運轉中的紀錄
+    d.records.sort(function (a, b) { return b.start - a.start; });
+    var running = d.records.filter(function (r) { return !r.stop; });
+    var done = d.records.filter(function (r) { return r.stop; }).slice(0, 50);
+    d.records = running.concat(done).sort(function (a, b) { return b.start - a.start; });
+    localStorage.setItem(KEY, JSON.stringify(d));
+  }
+  function fmt(ts) {
+    if (!ts) return "—";
+    return new Date(ts).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  }
+  function fmtTime(ts) {
+    if (!ts) return "—";
+    return new Date(ts).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  }
+  function dur(ms) {
+    if (ms < 0) ms = 0;
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h + " 小時 " + m + " 分 " + sec + " 秒";
+  }
+  function toLocalInput(ts) {
+    var d = new Date(ts), p = function (n) { return String(n).padStart(2, "0"); };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function latest(d, m) {
+    return d.records.filter(function (r) { return r.machine === m; }).sort(function (a, b) { return b.start - a.start; })[0] || null;
+  }
+  function render() {
+    var d = load(), now = Date.now();
+    document.getElementById("dosing-machines").innerHTML = MACHINES.map(function (m) {
+      var r = latest(d, m), running = !!(r && !r.stop);
+      var info = running
+        ? "本次啟動：" + fmt(r.start) + "<br>已運轉：<b>" + dur(now - r.start) + "</b>"
+        : (r ? "上次啟動：" + fmt(r.start) + "<br>上次停止：" + fmt(r.stop) + "<br>運轉時長：<b>" + dur(r.stop - r.start) + "</b>" : "尚無紀錄");
+      var edit = r ? '<details style="margin-top:10px;"><summary style="cursor:pointer;font-size:15px;">✏️ 修正最近一筆時間</summary>' +
+        '<div style="margin-top:8px;font-size:15px;line-height:2.2;">啟動 <input type="datetime-local" id="dosing-edit-start-' + m + '" value="' + toLocalInput(r.start) + '" style="font-size:15px;padding:6px;">' +
+        (r.stop ? '<br>停止 <input type="datetime-local" id="dosing-edit-stop-' + m + '" value="' + toLocalInput(r.stop) + '" style="font-size:15px;padding:6px;">' : "") +
+        '<br><button type="button" data-dosing-edit="' + m + '" style="padding:10px 18px;border:0;border-radius:8px;background:#475569;color:#fff;font-size:15px;font-weight:bold;">儲存修正</button></div></details>' : "";
+      return '<div style="border:2px solid ' + (running ? "#16a34a" : "#cbd5e1") + ';border-radius:12px;padding:14px;margin-bottom:12px;background:' + (running ? "#f0fdf4" : "#fff") + ';">' +
+        '<div style="font-size:22px;font-weight:bold;">加藥機 ' + m + '　<span style="font-size:17px;color:' + (running ? "#15803d" : "#64748b") + ';">' + (running ? "🟢 運轉中" : "⚪ 停止") + '</span></div>' +
+        '<p style="font-size:16px;line-height:1.7;margin:8px 0;">' + info + '</p>' +
+        '<div style="display:flex;gap:10px;">' +
+        '<button type="button" data-dosing-start="' + m + '"' + (running ? " disabled" : "") + ' style="flex:1;padding:16px;border:0;border-radius:10px;background:' + (running ? "#cbd5e1" : "#16a34a") + ';color:#fff;font-size:19px;font-weight:bold;">▶ 啟動</button>' +
+        '<button type="button" data-dosing-stop="' + m + '"' + (running ? "" : " disabled") + ' style="flex:1;padding:16px;border:0;border-radius:10px;background:' + (running ? "#dc2626" : "#cbd5e1") + ';color:#fff;font-size:19px;font-weight:bold;">■ 停止</button>' +
+        '</div>' + edit + '</div>';
+    }).join("");
+    var hist = d.records.slice().sort(function (a, b) { return b.start - a.start; }).slice(0, 50);
+    document.getElementById("dosing-history").innerHTML = hist.length ? hist.map(function (r) {
+      return '<div style="display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #e2e8f0;padding:7px 0;">' +
+        '<span><b>加藥機 ' + esc(r.machine) + '</b>　' + fmtTime(r.start) + ' → ' + (r.stop ? fmtTime(r.stop) : "運轉中") + '<br><span style="color:#475569;">時長 ' + dur((r.stop || now) - r.start) + '</span></span>' +
+        '<button type="button" data-dosing-del="' + r.id + '" style="align-self:center;padding:8px 12px;border:0;border-radius:8px;background:#fee2e2;color:#b91c1c;font-weight:bold;">刪除</button></div>';
+    }).join("") : '<p style="color:#64748b;">尚無歷史紀錄，按上方「啟動」開始記錄。</p>';
+  }
+  function status(msg) { document.getElementById("dosing-status").textContent = msg; }
+  document.getElementById("dosing-card").addEventListener("click", function (e) {
+    var t = e.target, d = load(), now = Date.now();
+    var startM = t.getAttribute && t.getAttribute("data-dosing-start");
+    var stopM = t.getAttribute && t.getAttribute("data-dosing-stop");
+    var editM = t.getAttribute && t.getAttribute("data-dosing-edit");
+    var delId = t.getAttribute && t.getAttribute("data-dosing-del");
+    if (startM) {
+      var cur = latest(d, startM);
+      if (cur && !cur.stop) return;
+      d.records.push({ id: String(now) + "-" + startM, machine: startM, start: now, stop: null });
+      save(d); render(); status("✅ 加藥機 " + startM + " 已記錄啟動：" + fmt(now));
+    } else if (stopM) {
+      var r = latest(d, stopM);
+      if (!r || r.stop) return;
+      r.stop = now; save(d); render(); status("✅ 加藥機 " + stopM + " 已記錄停止：" + fmt(now) + "，運轉 " + dur(now - r.start));
+    } else if (editM) {
+      var rec = latest(d, editM); if (!rec) return;
+      var sv = document.getElementById("dosing-edit-start-" + editM).value;
+      var ns = sv ? new Date(sv).getTime() : NaN;
+      if (!ns) { status("⚠️ 啟動時間格式不正確"); return; }
+      var nstop = rec.stop;
+      if (rec.stop) {
+        var ev = document.getElementById("dosing-edit-stop-" + editM).value;
+        nstop = ev ? new Date(ev).getTime() : NaN;
+        if (!nstop || nstop < ns) { status("⚠️ 停止時間需晚於啟動時間"); return; }
+      }
+      rec.start = ns; rec.stop = nstop; save(d); render(); status("✅ 加藥機 " + editM + " 時間已修正");
+    } else if (delId) {
+      if (!confirm("確定刪除這筆加藥機紀錄？")) return;
+      d.records = d.records.filter(function (r) { return r.id !== delId; });
+      save(d); render(); status("已刪除一筆紀錄");
+    }
+  });
+  document.getElementById("dosing-copy-today").addEventListener("click", async function () {
+    var d = load(), now = Date.now();
+    var today = new Date(now).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" });
+    var rows = d.records.filter(function (r) {
+      return new Date(r.start).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" }) === today ||
+        (r.stop && new Date(r.stop).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" }) === today) || !r.stop;
+    }).sort(function (a, b) { return a.start - b.start; });
+    var text = "加藥機紀錄 " + today + "\n" + (rows.length ? rows.map(function (r) {
+      return "加藥機 " + r.machine + "：啟動 " + fmt(r.start) + "，停止 " + (r.stop ? fmt(r.stop) : "運轉中") + "，時長 " + dur((r.stop || now) - r.start);
+    }).join("\n") : "今日尚無紀錄");
+    try { await navigator.clipboard.writeText(text); status("✅ 今日紀錄已複製，可貼到 LINE／報表"); }
+    catch (e) { status("⚠️ 複製失敗，請長按選取歷史紀錄手動複製"); }
+  });
+  render();
+  setInterval(function () {
+    // 編輯時間中不要重繪，避免輸入被洗掉
+    if (document.querySelector("#dosing-card details[open]")) return;
+    render();
+  }, 1000);
+})();
 </script>
 
 <script>
