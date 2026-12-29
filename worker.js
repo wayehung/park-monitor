@@ -563,6 +563,217 @@ async function listSubscriptions(kv) {
 }
 __name(listSubscriptions, "listSubscriptions");
 
+// src/dosing.js
+var DOSING_URLS = [
+  "http://60.248.166.117.nip.io/api/status",
+  "http://60-248-166-117.sslip.io/api/status",
+  "http://60.248.166.117/api/status"
+];
+var SITE_URL = "https://wayehung.github.io/park-monitor/";
+var DOSING_STALE_MS = 10 * 60 * 1e3;
+async function fetchDosing(fetchImpl = fetch, now = /* @__PURE__ */ new Date()) {
+  let lastError;
+  for (const url of DOSING_URLS) {
+    try {
+      const res = await fetchImpl(url, { headers: { "user-agent": "park-monitor-push/1.1" } });
+      if (!res.ok)
+        throw new Error("dosing source HTTP " + res.status);
+      return parseDosing(await res.text(), now);
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError || new Error("dosing source unavailable");
+}
+__name(fetchDosing, "fetchDosing");
+function boolOrNull(v) {
+  if (v === "1" || v === 1 || v === true)
+    return true;
+  if (v === "0" || v === 0 || v === false)
+    return false;
+  return null;
+}
+__name(boolOrNull, "boolOrNull");
+function numOrNull(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+__name(numOrNull, "numOrNull");
+function parseDosing(raw, now = /* @__PURE__ */ new Date()) {
+  const data = JSON.parse(String(raw).replace(/^﻿/, ""));
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  const byName = {};
+  for (const r of rows)
+    if (r && r.name)
+      byName[r.name] = r;
+  const val = /* @__PURE__ */ __name((name) => byName[name] ? byName[name].value : void 0, "val");
+  const updatedAt = /* @__PURE__ */ __name((name) => byName[name] && byName[name].updated_at ? byName[name].updated_at : null, "updatedAt");
+  const activeRaw = String(val("Active_pump") || "UNKNOWN").trim().toUpperCase();
+  return {
+    activePump: ["A", "B", "STOP"].includes(activeRaw) ? activeRaw : "UNKNOWN",
+    runTimeSec: numOrNull(val("Run_time")),
+    lastRun: ["A", "B"].includes(String(val("Last_run") || "").trim().toUpperCase()) ? String(val("Last_run")).trim().toUpperCase() : null,
+    lastRunAt: updatedAt("Last_run"),
+    power: boolOrNull(val("Power")),
+    overloadA: boolOrNull(val("Dosing_A_Overload")),
+    overloadB: boolOrNull(val("Dosing_B_Overload")),
+    diConnected: boolOrNull(val("DI_connected")),
+    controllerOnline: boolOrNull(val("Controller_online")),
+    apiConnected: boolOrNull(val("API_connected")),
+    overTimeMin: numOrNull(val("Over_time")),
+    auto: boolOrNull(val("Auto")),
+    sourceUpdatedAt: updatedAt("Active_pump"),
+    fetchedAt: now.toISOString()
+  };
+}
+__name(parseDosing, "parseDosing");
+function dosingReliable(d, now = /* @__PURE__ */ new Date()) {
+  if (!d || !["A", "B", "STOP"].includes(d.activePump))
+    return false;
+  if (d.diConnected === false || d.controllerOnline === false)
+    return false;
+  const src = d.sourceUpdatedAt ? Date.parse(d.sourceUpdatedAt) : NaN;
+  if (!Number.isFinite(src))
+    return false;
+  if (now.getTime() - src > DOSING_STALE_MS)
+    return false;
+  return true;
+}
+__name(dosingReliable, "dosingReliable");
+function inferStartAt(d, now = /* @__PURE__ */ new Date()) {
+  const byRunTime = Number.isFinite(d.runTimeSec) && d.runTimeSec > 0 ? now.getTime() - d.runTimeSec * 1e3 : null;
+  const byLastRun = d.lastRun === d.activePump && d.lastRunAt ? Date.parse(d.lastRunAt) : null;
+  if (byLastRun && byRunTime && Math.abs(byLastRun - byRunTime) <= 180 * 1e3)
+    return byLastRun;
+  if (byRunTime)
+    return byRunTime;
+  if (byLastRun)
+    return byLastRun;
+  return now.getTime();
+}
+__name(inferStartAt, "inferStartAt");
+function fmtDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0)
+    ms = 0;
+  const totalMin = Math.floor(ms / 6e4);
+  const h = Math.floor(totalMin / 60), m = totalMin % 60;
+  return h > 0 ? `${h} \u5C0F\u6642 ${m} \u5206` : `${m} \u5206`;
+}
+__name(fmtDuration, "fmtDuration");
+function taipeiTime(ts) {
+  return new Intl.DateTimeFormat("zh-TW", {
+    timeZone: "Asia/Taipei",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).format(new Date(ts));
+}
+__name(taipeiTime, "taipeiTime");
+async function loadJson(kv, key, fallback) {
+  try {
+    const v = JSON.parse(await kv.get(key) || "null");
+    return v == null ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
+}
+__name(loadJson, "loadJson");
+async function runDosingCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, now = /* @__PURE__ */ new Date(), log = console }) {
+  const targets = subscriptions.filter((s) => {
+    const parks = s.subscription.parks;
+    return !parks || (parks.keywords || []).some((k) => k.includes("\u5927\u6B66\u5D19"));
+  });
+  const state = await loadJson(kv, "meta:dosing-state", {});
+  const events = await loadJson(kv, "meta:dosing-events", []);
+  let dosing;
+  try {
+    dosing = await fetchDosing(fetchFn, now);
+  } catch (e) {
+    log.warn(`[dosing] \u6293\u53D6\u5931\u6557: ${e && e.message || e}`);
+    return { ok: false, reliable: false, error: "dosing source unavailable", dosing: null, state, events, pushed: 0, transitions: [] };
+  }
+  if (!dosingReliable(dosing, now)) {
+    const nextState2 = { ...state, reliable: false, lastSeenAt: now.toISOString(), lastDosing: dosing };
+    await kv.put("meta:dosing-state", JSON.stringify(nextState2));
+    log.warn(`[dosing] \u72C0\u614B\u4E0D\u660E active=${dosing.activePump} di=${dosing.diConnected} controller=${dosing.controllerOnline} src=${dosing.sourceUpdatedAt}`);
+    return { ok: true, reliable: false, dosing, state: nextState2, events, pushed: 0, transitions: [] };
+  }
+  const prev = ["A", "B", "STOP"].includes(state.activePump) ? state.activePump : null;
+  const cur = dosing.activePump;
+  let open = state.openEvent && ["A", "B"].includes(state.openEvent.machine) ? state.openEvent : null;
+  const transitions = [];
+  const pushes = [];
+  const startEvent = /* @__PURE__ */ __name((machine, seeded) => {
+    const startAt = inferStartAt({ ...dosing, activePump: machine }, now);
+    open = { id: `dosing:${machine}:${startAt}`, machine, startAt, stopAt: null, source: "auto" };
+    transitions.push({ type: "start", machine, at: startAt, seeded: !!seeded });
+    if (!seeded) {
+      pushes.push({
+        id: `dosing:start:${machine}:${startAt}`,
+        title: `\u{1F9EA} \u52A0\u85E5\u6A5F ${machine} \u5DF2\u555F\u52D5`,
+        body: `\u555F\u52D5\u6642\u9593\u7D04 ${taipeiTime(startAt)}\uFF08\u547D\u4EE4\u72C0\u614B\uFF0C\u81EA\u52D5\u8A18\u9304\uFF09`,
+        url: SITE_URL,
+        source: "dosing"
+      });
+    }
+  }, "startEvent");
+  const stopEvent = /* @__PURE__ */ __name((machine) => {
+    const stopAt = now.getTime();
+    let ev = open && open.machine === machine ? open : null;
+    if (!ev) {
+      const startAt = dosing.lastRun === machine && dosing.lastRunAt ? Date.parse(dosing.lastRunAt) : null;
+      ev = { id: `dosing:${machine}:${startAt || stopAt}`, machine, startAt, stopAt: null, source: "auto" };
+    }
+    ev = { ...ev, stopAt, durationSec: ev.startAt ? Math.round((stopAt - ev.startAt) / 1e3) : null, stopPrecision: "cron\xB15m" };
+    events.push(ev);
+    if (open && open.machine === machine)
+      open = null;
+    transitions.push({ type: "stop", machine, at: stopAt, durationSec: ev.durationSec });
+    pushes.push({
+      id: `dosing:stop:${machine}:${ev.startAt || stopAt}`,
+      title: `\u{1F9EA} \u52A0\u85E5\u6A5F ${machine} \u5DF2\u505C\u6B62\uFF08\u904B\u8F49 ${ev.startAt ? fmtDuration(stopAt - ev.startAt) : "\u6642\u9593\u4E0D\u660E"}\uFF09`,
+      body: `\u555F\u52D5 ${ev.startAt ? taipeiTime(ev.startAt) : "\u4E0D\u660E"} \u2192 \u505C\u6B62\u7D04 ${taipeiTime(stopAt)}\uFF08\u81EA\u52D5\u8A18\u9304\uFF0C\u7CBE\u5EA6\u7D04 \xB15 \u5206\u9418\uFF09`,
+      url: SITE_URL,
+      source: "dosing"
+    });
+  }, "stopEvent");
+  if (prev === null) {
+    if (cur === "A" || cur === "B")
+      startEvent(cur, true);
+  } else if (prev === cur) {
+    if ((cur === "A" || cur === "B") && !open)
+      startEvent(cur, true);
+    if (cur === "STOP")
+      open = null;
+  } else {
+    if (prev === "A" || prev === "B")
+      stopEvent(prev);
+    if (cur === "A" || cur === "B")
+      startEvent(cur, false);
+  }
+  const nextState = {
+    activePump: cur,
+    openEvent: open,
+    reliable: true,
+    lastSeenAt: now.toISOString(),
+    lastDosing: dosing
+  };
+  await kv.put("meta:dosing-events", JSON.stringify(events.slice(-100)));
+  await kv.put("meta:dosing-state", JSON.stringify(nextState));
+  let pushed = 0;
+  if (sendTo) {
+    for (const item of pushes) {
+      for (const t of targets)
+        pushed += (await sendTo(item, t)).sent;
+      log.info(`[dosing] \u63A8\u64AD ${item.title}`);
+    }
+  }
+  return { ok: true, reliable: true, dosing, state: nextState, events: events.slice(-100), pushed, transitions };
+}
+__name(runDosingCheck, "runDosingCheck");
+
 // src/webpush.js
 function base64UrlEncode(bytes) {
   const bin = String.fromCharCode(...new Uint8Array(bytes));
@@ -702,7 +913,7 @@ __name(sendWebPush, "sendWebPush");
 
 // src/index.js
 var ALLOWED_ORIGIN = "https://wayehung.github.io";
-var SITE_URL = "https://wayehung.github.io/park-monitor/";
+var SITE_URL2 = "https://wayehung.github.io/park-monitor/";
 function corsHeaders(request) {
   const origin = request.headers.get("origin");
   if (origin !== ALLOWED_ORIGIN)
@@ -746,7 +957,7 @@ function validateSubscription(sub) {
 }
 __name(validateSubscription, "validateSubscription");
 async function getVapid(env) {
-  const subject = env.VAPID_SUBJECT || SITE_URL;
+  const subject = env.VAPID_SUBJECT || SITE_URL2;
   if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
     return { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject };
   }
@@ -790,6 +1001,28 @@ async function broadcast(env, payloadObject) {
   return { sent, removed, total: subs.length };
 }
 __name(broadcast, "broadcast");
+function makeSendTo(env) {
+  return async (item, { kvKey, subscription }) => {
+    const payload = JSON.stringify({
+      title: item.source === "water" || item.source === "system" || item.source === "dosing" ? item.title : item.source === "ncdr" ? `\u26A0\uFE0F ${item.title}` : "\u{1F6A8} \u5712\u5340\u4E8B\u6545\u901A\u5831",
+      body: (item.body || item.title).slice(0, 180),
+      url: item.url || SITE_URL2,
+      tag: item.id
+    });
+    try {
+      const res = await sendWebPush({ subscription, payload, vapid: await getVapid(env) });
+      if (res.status === 404 || res.status === 410) {
+        await env.SUBSCRIPTIONS.delete(kvKey);
+        return { sent: 0, removed: 1 };
+      }
+      return { sent: res.ok || res.status === 201 ? 1 : 0, removed: 0 };
+    } catch (e) {
+      console.warn(`[push] \u767C\u9001\u5931\u6557: ${e && e.message || e}`);
+      return { sent: 0, removed: 0 };
+    }
+  };
+}
+__name(makeSendTo, "makeSendTo");
 async function handleFetch(request, env) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
@@ -842,6 +1075,18 @@ async function handleFetch(request, env) {
       return json(request, { error: "invalid thresholds" }, 400);
     await env.SUBSCRIPTIONS.put("meta:water-thresholds", JSON.stringify(thresholds));
     return json(request, { ok: true, thresholds });
+  }
+  if (request.method === "GET" && url.pathname === "/dosing") {
+    const subs = await listSubscriptions(env.SUBSCRIPTIONS);
+    const r = await runDosingCheck({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo: makeSendTo(env) });
+    return json(request, {
+      ok: r.ok,
+      reliable: r.reliable,
+      dosing: r.dosing,
+      openEvent: r.state.openEvent || null,
+      events: (r.events || []).slice(-50),
+      ...r.ok ? {} : { error: r.error }
+    }, r.ok ? 200 : 502);
   }
   if (request.method === "GET" && url.pathname === "/alerts") {
     let items = [];
@@ -900,7 +1145,7 @@ async function handleFetch(request, env) {
     const result = await broadcast(env, {
       title: "\u5712\u5340\u76E3\u63A7\u6E2C\u8A66\u901A\u77E5",
       body: "\u63A8\u64AD\u8A2D\u5B9A\u6210\u529F\uFF0C\u4E4B\u5F8C\u5927\u6B66\u5D19/\u745E\u82B3\u6709\u7B26\u5408\u689D\u4EF6\u7684\u4E8B\u6545\u6703\u901A\u77E5\u4F60\u3002",
-      url: SITE_URL,
+      url: SITE_URL2,
       tag: "park-monitor-test"
     });
     return json(request, { ok: true, ...result });
@@ -912,28 +1157,11 @@ var src_default = {
   fetch: handleFetch,
   async scheduled(event, env, ctx) {
     const subs = await listSubscriptions(env.SUBSCRIPTIONS);
-    const sendTo = /* @__PURE__ */ __name(async (item, { kvKey, subscription }) => {
-      const payload = JSON.stringify({
-        title: item.source === "water" || item.source === "system" ? item.title : item.source === "ncdr" ? `\u26A0\uFE0F ${item.title}` : "\u{1F6A8} \u5712\u5340\u4E8B\u6545\u901A\u5831",
-        body: (item.body || item.title).slice(0, 180),
-        url: item.url || SITE_URL,
-        tag: item.id
-      });
-      try {
-        const res = await sendWebPush({ subscription, payload, vapid: await getVapid(env) });
-        if (res.status === 404 || res.status === 410) {
-          await env.SUBSCRIPTIONS.delete(kvKey);
-          return { sent: 0, removed: 1 };
-        }
-        return { sent: res.ok || res.status === 201 ? 1 : 0, removed: 0 };
-      } catch (e) {
-        console.warn(`[push] \u767C\u9001\u5931\u6557: ${e && e.message || e}`);
-        return { sent: 0, removed: 0 };
-      }
-    }, "sendTo");
+    const sendTo = makeSendTo(env);
     ctx.waitUntil(Promise.all([
       runPoll({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo }).then((r) => console.info(`[cron] fetched=${r.fetched} matched=${r.matched} pushed=${r.pushed} seeded=${r.seeded}`)),
-      runWaterCheck({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo }).then((r) => console.info(`[cron-water] ok=${r.ok} alerts=${(r.alerts || []).join(",")} pushed=${r.pushed}`))
+      runWaterCheck({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo }).then((r) => console.info(`[cron-water] ok=${r.ok} alerts=${(r.alerts || []).join(",")} pushed=${r.pushed}`)),
+      runDosingCheck({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo }).then((r) => console.info(`[cron-dosing] ok=${r.ok} reliable=${r.reliable} active=${r.dosing ? r.dosing.activePump : "-"} transitions=${(r.transitions || []).map((t) => t.type + ":" + t.machine).join(",")} pushed=${r.pushed}`))
     ]));
   }
 };
