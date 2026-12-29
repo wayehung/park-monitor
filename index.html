@@ -174,6 +174,7 @@ footer {
     </details>
   </div>
 
+  <div id="dosing-section" style="display:none;">
   <h2 class="section-title">🧪 加藥機紀錄</h2>
   <div class="item" id="dosing-card">
     <p style="font-size:14px;color:#475569;margin-top:0;">自動記錄加藥機 A／B 啟動與停止時間，判讀與來源頁面紅燈一致：P-701 加藥機A 紅燈亮＝A 運轉、熄滅＝停止，P-702 加藥機B 同理（過載時燈轉黃色）。狀態來自監控來源的命令狀態（Active_pump），非馬達回授；後端每 5 分鐘檢查，停止時自動記錄並推播，自動記錄精度約 ±5 分鐘（本頁開著時每 30 秒同步、更精確）。手動按鈕作備援，手動紀錄存在這台裝置。</p>
@@ -186,7 +187,7 @@ footer {
     <h3 style="margin:18px 0 8px;">歷史紀錄（最近 50 筆）</h3>
     <div id="dosing-history" style="font-size:15px;line-height:1.7;"></div>
   </div>
-
+  </div>
 
   <div id="duty-log-section">
   <h2 class="section-title">📒 污水廠每日值班日誌</h2>
@@ -632,7 +633,7 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
 <footer>
   產業園區災害監控中心<br>
   資訊供查詢參考，重大事故請以主管機關公告為準。<br>
-  作者：wayehung｜最後更新：2026-12-29｜版本 v1.5<br>
+  作者：wayehung｜最後更新：2026-12-29｜版本 v1.5.1<br>
   <a href="https://github.com/wayehung/park-monitor#優化紀錄" target="_blank" style="color:#0759ae;">版本更新說明</a>
 </footer>
 
@@ -945,6 +946,15 @@ setInterval(updateClock, 1000);
   var MACHINES = ["A", "B"];
   var WORKER = "https://park-monitor-push.aihnohoshi.workers.dev";
   var auto = null; // {reliable, dosing, openEvent, events} 後端自動狀態
+  // 加藥機監控目前只建置於大武崙：預設（大武崙＋瑞芳）或選大武崙時顯示，其他園區不顯示
+  function visibleArea() {
+    var sel = document.getElementById("area-park");
+    return !sel || sel.value === "__default__" || sel.value.includes("大武崙");
+  }
+  function applyVisibility() {
+    var section = document.getElementById("dosing-section");
+    if (section) section.style.display = visibleArea() ? "block" : "none";
+  }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || "{}");
@@ -1016,6 +1026,7 @@ setInterval(updateClock, 1000);
     el.innerHTML = parts.join("　");
   }
   function render() {
+    applyVisibility();
     var d = load(), now = Date.now(), all = merged(d);
     renderLive();
     document.getElementById("dosing-machines").innerHTML = MACHINES.map(function (m) {
@@ -1107,6 +1118,9 @@ setInterval(updateClock, 1000);
     }
     if (!document.querySelector("#dosing-card details[open]")) render();
   }
+  var areaSel = document.getElementById("area-park");
+  if (areaSel) areaSel.addEventListener("change", applyVisibility);
+  applyVisibility();
   render();
   fetchAuto();
   setInterval(fetchAuto, 30000);
