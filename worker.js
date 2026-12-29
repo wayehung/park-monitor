@@ -248,6 +248,121 @@ function waterAlerts(w, thresholds = WATER_THRESHOLDS) {
 }
 __name(waterAlerts, "waterAlerts");
 
+// src/duty-log.js
+var DUTY_LOG_KEY = "meta:duty-log-days";
+var DUTY_LOG_KEEP_DAYS = 90;
+function taipeiDateKey(value) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime()))
+    return null;
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(d);
+}
+__name(taipeiDateKey, "taipeiDateKey");
+async function loadJson(kv, key, fallback) {
+  try {
+    const v = JSON.parse(await kv.get(key) || "null");
+    return v == null ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
+}
+__name(loadJson, "loadJson");
+async function loadDutyLogDays(kv) {
+  const days = await loadJson(kv, DUTY_LOG_KEY, {});
+  return days && typeof days === "object" && !Array.isArray(days) ? days : {};
+}
+__name(loadDutyLogDays, "loadDutyLogDays");
+async function archiveDutyLogDay(kv, { date, daily, water, thresholds, now = /* @__PURE__ */ new Date() }) {
+  if (!date)
+    return null;
+  const days = await loadDutyLogDays(kv);
+  days[date] = {
+    date,
+    waterEvents: Array.isArray(daily && daily.events) ? daily.events : [],
+    lastWater: water || null,
+    thresholds: validateThresholds(thresholds) || WATER_THRESHOLDS,
+    updatedAt: now.toISOString()
+  };
+  const keep = Object.keys(days).sort().slice(-DUTY_LOG_KEEP_DAYS);
+  const pruned = {};
+  for (const key of keep)
+    pruned[key] = days[key];
+  await kv.put(DUTY_LOG_KEY, JSON.stringify(pruned));
+  return pruned[date];
+}
+__name(archiveDutyLogDay, "archiveDutyLogDay");
+function dosingEventsForDate(events, openEvent, date) {
+  const rows = (Array.isArray(events) ? events : []).filter((e) => {
+    if (!e || !e.startAt)
+      return false;
+    return taipeiDateKey(e.startAt) === date || e.stopAt && taipeiDateKey(e.stopAt) === date;
+  }).map((e) => ({ ...e, source: e.source || "auto", open: false }));
+  if (openEvent && openEvent.startAt && taipeiDateKey(openEvent.startAt) <= date) {
+    rows.push({ ...openEvent, stopAt: null, source: openEvent.source || "auto", open: true });
+  }
+  return rows.sort((a, b) => a.startAt - b.startAt);
+}
+__name(dosingEventsForDate, "dosingEventsForDate");
+async function buildDutyLog(kv, date, now = /* @__PURE__ */ new Date()) {
+  const today = taipeiDateKey(now);
+  const days = await loadDutyLogDays(kv);
+  const archived = days[date] || null;
+  const dosingEvents = await loadJson(kv, "meta:dosing-events", []);
+  const dosingState = await loadJson(kv, "meta:dosing-state", {});
+  const openEvent = dosingState && dosingState.openEvent ? dosingState.openEvent : null;
+  let waterEvents = archived && Array.isArray(archived.waterEvents) ? archived.waterEvents : [];
+  let lastWater = archived ? archived.lastWater || null : null;
+  let thresholds = validateThresholds(archived && archived.thresholds) || null;
+  let waterUpdatedAt = archived ? archived.updatedAt || null : null;
+  if (date === today) {
+    const daily = await loadJson(kv, "meta:water-daily", null);
+    if (daily && daily.date === today && Array.isArray(daily.events)) {
+      waterEvents = daily.events;
+    } else if (daily && Array.isArray(daily.events)) {
+      const carried = daily.events.filter((e) => e && !e.recoveredAt);
+      if (carried.length)
+        waterEvents = carried;
+    }
+    const currentWater = await loadJson(kv, "meta:last-water", null);
+    if (currentWater && (!lastWater || Date.parse(currentWater.at || 0) >= Date.parse(lastWater.at || 0))) {
+      lastWater = currentWater;
+      waterUpdatedAt = currentWater.at || waterUpdatedAt;
+    }
+    thresholds = validateThresholds(await loadJson(kv, "meta:water-thresholds", null)) || thresholds;
+  }
+  const available = new Set(Object.keys(days));
+  available.add(today);
+  for (const e of Array.isArray(dosingEvents) ? dosingEvents : []) {
+    if (e && e.startAt)
+      available.add(taipeiDateKey(e.startAt));
+    if (e && e.stopAt)
+      available.add(taipeiDateKey(e.stopAt));
+  }
+  if (openEvent && openEvent.startAt)
+    available.add(taipeiDateKey(openEvent.startAt));
+  return {
+    ok: true,
+    date,
+    today,
+    availableDates: [...available].filter(Boolean).sort().reverse().slice(0, DUTY_LOG_KEEP_DAYS),
+    dosing: {
+      reliable: date === today ? dosingState.reliable ?? null : null,
+      activePump: date === today ? dosingState.activePump || null : null,
+      lastSeenAt: date === today ? dosingState.lastSeenAt || null : null,
+      events: dosingEventsForDate(dosingEvents, date <= today ? openEvent : null, date)
+    },
+    water: {
+      events: waterEvents,
+      lastWater,
+      thresholds: thresholds || WATER_THRESHOLDS,
+      updatedAt: waterUpdatedAt,
+      archived: !!archived
+    },
+    generatedAt: now.toISOString()
+  };
+}
+__name(buildDutyLog, "buildDutyLog");
+
 // src/poll.js
 var WATER_FAIL_LIMIT = 3;
 function taipeiDate(now) {
@@ -412,6 +527,11 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
     log.info(`[water] ${key} \u5DF2\u6062\u5FA9\u6B63\u5E38\uFF0C\u8A18\u9304\u6062\u5FA9\u6642\u9593`);
   }
   await kv.put("meta:water-alert-state", JSON.stringify(nextState));
+  try {
+    const daily = await loadDaily(kv, now);
+    await archiveDutyLogDay(kv, { date: daily.date, daily, water, thresholds, now });
+  } catch (e) {
+  }
   return { ok: true, water, alerts: alerts.map((a) => a.key), pushed };
 }
 __name(runWaterCheck, "runWaterCheck");
@@ -671,7 +791,7 @@ function taipeiTime(ts) {
   }).format(new Date(ts));
 }
 __name(taipeiTime, "taipeiTime");
-async function loadJson(kv, key, fallback) {
+async function loadJson2(kv, key, fallback) {
   try {
     const v = JSON.parse(await kv.get(key) || "null");
     return v == null ? fallback : v;
@@ -679,14 +799,14 @@ async function loadJson(kv, key, fallback) {
     return fallback;
   }
 }
-__name(loadJson, "loadJson");
+__name(loadJson2, "loadJson");
 async function runDosingCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, now = /* @__PURE__ */ new Date(), log = console }) {
   const targets = subscriptions.filter((s) => {
     const parks = s.subscription.parks;
     return !parks || (parks.keywords || []).some((k) => k.includes("\u5927\u6B66\u5D19"));
   });
-  const state = await loadJson(kv, "meta:dosing-state", {});
-  const events = await loadJson(kv, "meta:dosing-events", []);
+  const state = await loadJson2(kv, "meta:dosing-state", {});
+  const events = await loadJson2(kv, "meta:dosing-events", []);
   let dosing;
   try {
     dosing = await fetchDosing(fetchFn, now);
@@ -1095,6 +1215,14 @@ async function handleFetch(request, env) {
       events: (r.events || []).slice(-50),
       ...r.ok ? {} : { error: r.error }
     }, r.ok ? 200 : 502);
+  }
+  if (request.method === "GET" && url.pathname === "/duty-log") {
+    const today = taipeiDateKey(/* @__PURE__ */ new Date());
+    const date = url.searchParams.get("date") || today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || taipeiDateKey(`${date}T12:00:00+08:00`) !== date || date > today) {
+      return json(request, { ok: false, error: "invalid date" }, 400);
+    }
+    return json(request, await buildDutyLog(env.SUBSCRIPTIONS, date));
   }
   if (request.method === "GET" && url.pathname === "/alerts") {
     let items = [];

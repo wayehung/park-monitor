@@ -187,6 +187,21 @@ footer {
     <div id="dosing-history" style="font-size:15px;line-height:1.7;"></div>
   </div>
 
+
+  <div id="duty-log-section">
+  <h2 class="section-title">📒 污水廠每日值班日誌</h2>
+  <div class="item" id="duty-log-card">
+    <p style="font-size:14px;color:#475569;margin-top:0;">每天自動帶入加藥機 A／B 啟動與停止時間、放流水異常與恢復時間、最後水質數值；紀錄存在後端，GitHub 與 Firebase 兩個網址同步顯示，放流水日誌保留 90 天。本機手動加藥機紀錄也會合併顯示並標示「手動」。</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      <label style="font-size:16px;font-weight:bold;">日期 <input id="duty-log-date" type="date" style="font-size:16px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;"></label>
+      <button id="duty-log-today" type="button" style="padding:11px 16px;border:0;border-radius:8px;background:#475569;color:#fff;font-size:15px;font-weight:bold;">回到今日</button>
+      <button id="duty-log-copy" type="button" style="flex:1;min-width:170px;padding:13px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-size:17px;font-weight:bold;">📋 複製值班日誌</button>
+    </div>
+    <pre id="duty-log-text" style="white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:16px;line-height:1.75;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin:14px 0 8px;">值班日誌載入中…</pre>
+    <p id="duty-log-status" style="font-size:14px;color:#475569;margin:0;"></p>
+  </div>
+  </div>
+
   <h2 class="section-title">🚨 重大事故新聞查詢</h2>
   <div id="news-links">
 
@@ -617,7 +632,7 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
 <footer>
   產業園區災害監控中心<br>
   資訊供查詢參考，重大事故請以主管機關公告為準。<br>
-  作者：wayehung｜最後更新：2026-12-29｜版本 v1.4<br>
+  作者：wayehung｜最後更新：2026-12-29｜版本 v1.5<br>
   <a href="https://github.com/wayehung/park-monitor#優化紀錄" target="_blank" style="color:#0759ae;">版本更新說明</a>
 </footer>
 
@@ -1099,6 +1114,160 @@ setInterval(updateClock, 1000);
     if (document.querySelector("#dosing-card details[open]")) return;
     render();
   }, 1000);
+})();
+</script>
+
+
+<script>
+// 污水廠每日值班日誌：後端自動彙整加藥機啟停與放流水異常，依台北日期查詢並可複製。
+(function () {
+  var WORKER = "https://park-monitor-push.aihnohoshi.workers.dev";
+  var section = document.getElementById("duty-log-section");
+  var dateInput = document.getElementById("duty-log-date");
+  var textEl = document.getElementById("duty-log-text");
+  var statusEl = document.getElementById("duty-log-status");
+  var selected = todayKey();
+  var currentText = "";
+  function todayKey() {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date());
+  }
+  function dateKey(ts) {
+    var d = new Date(ts);
+    return isNaN(d.getTime()) ? "" : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(d);
+  }
+  function moment(ts, withSeconds) {
+    if (!ts) return "—";
+    var opts = { timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false };
+    if (withSeconds) opts.second = "2-digit";
+    var s = new Date(ts).toLocaleString("zh-TW", opts);
+    return dateKey(ts) === selected ? s.slice(6) : s;
+  }
+  function dur(ms) {
+    if (ms < 0) ms = 0;
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h + " 小時 " + m + " 分 " + sec + " 秒";
+  }
+  function visible() {
+    var sel = document.getElementById("area-park");
+    return !sel || sel.value === "__default__" || sel.value.includes("大武崙");
+  }
+  function manualRecords(autoEvents) {
+    try {
+      var d = JSON.parse(localStorage.getItem("park-monitor-dosing-v1") || "{}");
+      return (Array.isArray(d.records) ? d.records : []).filter(function (r) {
+        if (!r || !r.start) return false;
+        var relevant = dateKey(r.start) === selected || (r.stop && dateKey(r.stop) === selected) ||
+          (!r.stop && dateKey(r.start) <= selected && selected <= todayKey());
+        if (!relevant) return false;
+        return !autoEvents.some(function (a) {
+          return a.machine === r.machine && Math.abs(a.startAt - r.start) < 10 * 60000;
+        });
+      }).map(function (r) {
+        return { machine: r.machine, startAt: r.start, stopAt: r.stop || null, source: "manual", open: !r.stop };
+      });
+    } catch (e) { return []; }
+  }
+  function buildText(data) {
+    var today = todayKey();
+    var autoEvents = (data.dosing && data.dosing.events) || [];
+    var events = autoEvents.concat(manualRecords(autoEvents)).sort(function (a, b) { return a.startAt - b.startAt; });
+    var lines = ["污水廠每日值班日誌（" + selected + "）"];
+    ["A", "B"].forEach(function (m) {
+      var rows = events.filter(function (e) { return e.machine === m; });
+      if (!rows.length) {
+        lines.push("加藥機 " + m + "：" + (selected === today ? "今日" : "該日") + "無啟動紀錄");
+        return;
+      }
+      rows.forEach(function (e) {
+        var source = e.source === "manual" ? "手動記錄" : "自動記錄";
+        if (e.stopAt) {
+          lines.push("加藥機 " + m + "：" + moment(e.startAt, true) + " 啟動，" + moment(e.stopAt, true) +
+            " 停止，運轉 " + dur(e.stopAt - e.startAt) + "（" + source + "）");
+        } else if (selected === today) {
+          lines.push("加藥機 " + m + "：" + moment(e.startAt, true) + " 啟動，運轉中，已運轉 " +
+            dur(Date.now() - e.startAt) + "（" + source + "）");
+        } else {
+          lines.push("加藥機 " + m + "：" + moment(e.startAt, true) + " 啟動，當日未停止（跨日運轉，" + source + "）");
+        }
+      });
+    });
+    var water = data.water || {};
+    var anomalies = Array.isArray(water.events) ? water.events : [];
+    if (anomalies.length) {
+      anomalies.forEach(function (e) {
+        lines.push("放流水異常：" + moment(e.at, true) + " " + (e.label || "水質異常") +
+          "（pH " + e.ph + "｜COD " + e.cod + "｜SS " + e.ss + "），" +
+          (e.recoveredAt ? moment(e.recoveredAt, true) + " 恢復正常" :
+            (selected < today ? "當日結束前尚未恢復" : "尚未恢復")));
+      });
+    } else if (water.lastWater && dateKey(water.lastWater.at) === selected) {
+      lines.push("放流水異常：無");
+    } else {
+      lines.push("放流水異常：尚無該日水質快照，無法確認");
+    }
+    var w = water.lastWater;
+    if (w) {
+      var th = water.thresholds || { phLow: 6.3, phHigh: 7.3, ssHigh: 15, codHigh: 33 };
+      var bad = w.ph < th.phLow || w.ph > th.phHigh || w.ss > th.ssHigh || w.cod > th.codHigh;
+      lines.push((selected === today ? "放流水（" : "當日最後放流水（") + moment(w.at, false) + "）：pH " + w.ph +
+        "、COD " + w.cod + " mg/L、SS " + w.ss + " mg/L，" + (bad ? "⚠️ 超標" : "正常"));
+    }
+    if (selected === today && data.dosing) {
+      if (data.dosing.reliable === false) lines.push("目前狀態：加藥機狀態不明（通訊異常或資料過舊）");
+      else if (data.dosing.activePump === "A" || data.dosing.activePump === "B")
+        lines.push("目前狀態：加藥機 " + data.dosing.activePump + " 運轉中");
+      else if (data.dosing.activePump === "STOP") lines.push("目前狀態：加藥機 A／B 皆停止");
+    }
+    lines.push("備註：加藥機依紅燈／Active_pump 命令狀態自動記錄，後端精度約 ±5 分鐘。");
+    return lines.join("\n");
+  }
+  async function load() {
+    section.style.display = visible() ? "block" : "none";
+    if (!visible()) return;
+    dateInput.max = todayKey();
+    try {
+      var res = await fetch(WORKER + "/duty-log?date=" + encodeURIComponent(selected));
+      var data = await res.json();
+      if (!data.ok) throw new Error("duty log failed");
+      currentText = buildText(data);
+      textEl.textContent = currentText;
+      statusEl.textContent = "✅ 已自動同步更新（" + moment(Date.now(), true) + "）";
+    } catch (e) {
+      if (!currentText) textEl.textContent = "值班日誌暫時無法取得，請稍後重新整理。";
+      statusEl.textContent = "⚠️ 值班日誌同步失敗，顯示的是上次成功資料。";
+    }
+  }
+  dateInput.value = selected;
+  dateInput.max = todayKey();
+  dateInput.addEventListener("change", function () {
+    selected = dateInput.value || todayKey();
+    currentText = "";
+    textEl.textContent = "值班日誌載入中…";
+    load();
+  });
+  document.getElementById("duty-log-today").addEventListener("click", function () {
+    selected = todayKey();
+    dateInput.value = selected;
+    load();
+  });
+  document.getElementById("duty-log-copy").addEventListener("click", async function () {
+    if (!currentText) await load();
+    try {
+      await navigator.clipboard.writeText(currentText);
+      statusEl.textContent = "✅ 值班日誌已複製，可貼到 LINE／報表";
+    } catch (e) {
+      var ta = document.createElement("textarea");
+      ta.value = currentText;
+      document.body.appendChild(ta);
+      ta.select();
+      statusEl.textContent = "已選取日誌內容，請長按複製。";
+      setTimeout(function () { ta.remove(); }, 1000);
+    }
+  });
+  var areaSel = document.getElementById("area-park");
+  if (areaSel) areaSel.addEventListener("change", load);
+  load();
+  setInterval(function () { if (selected === todayKey()) load(); }, 60 * 1000);
 })();
 </script>
 
