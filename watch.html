@@ -66,16 +66,16 @@ function refresh() {
     set("updated", "更新 " + fmtTime(w.at));
   }).catch(function () { set("status", "⚠️ 連線失敗", "bad"); });
 
-  fetch(WORKER + "/duty-log?date=" + taipeiDate()).then(function (r) { return r.json(); }).then(function (data) {
+  fetch(WORKER + "/dosing").then(function (r) { return r.json(); }).then(function (data) {
     var d = data.dosing || {};
-    if (!d.reliable || !d.activePump) {
+    if (!data.reliable || !d.activePump) {
       set("pump-a", "A：狀態不明", "pump");
       set("pump-b", "B：狀態不明", "pump");
     } else {
       set("pump-a", "A：" + (d.activePump === "A" ? "運轉中" : "停止"), "pump" + (d.activePump === "A" ? " ok" : ""));
       set("pump-b", "B：" + (d.activePump === "B" ? "運轉中" : "停止"), "pump" + (d.activePump === "B" ? " ok" : ""));
     }
-    set("pump-note", d.lastSeenAt ? "狀態時間 " + fmtTime(d.lastSeenAt) : "");
+    set("pump-note", d.fetchedAt ? "狀態時間 " + fmtTime(d.fetchedAt) : "");
   }).catch(function () {});
 }
 refresh();
