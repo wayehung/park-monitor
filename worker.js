@@ -276,6 +276,13 @@ async function archiveDutyLogDay(kv, { date, daily, water, thresholds, now = /* 
   if (!date)
     return null;
   const days = await loadDutyLogDays(kv);
+  const prev = days[date];
+  const eventsJson = JSON.stringify(Array.isArray(daily && daily.events) ? daily.events : []);
+  const thresholdsJson = JSON.stringify(validateThresholds(thresholds) || WATER_THRESHOLDS);
+  const heartbeat = !prev || !prev.updatedAt || now.getTime() - Date.parse(prev.updatedAt) > 30 * 60 * 1e3;
+  if (prev && !heartbeat && JSON.stringify(prev.waterEvents || []) === eventsJson && JSON.stringify(prev.thresholds || {}) === thresholdsJson) {
+    return prev;
+  }
   days[date] = {
     date,
     waterEvents: Array.isArray(daily && daily.events) ? daily.events : [],
@@ -287,7 +294,10 @@ async function archiveDutyLogDay(kv, { date, daily, water, thresholds, now = /* 
   const pruned = {};
   for (const key of keep)
     pruned[key] = days[key];
-  await kv.put(DUTY_LOG_KEY, JSON.stringify(pruned));
+  try {
+    await kv.put(DUTY_LOG_KEY, JSON.stringify(pruned));
+  } catch (e) {
+  }
   return pruned[date];
 }
 __name(archiveDutyLogDay, "archiveDutyLogDay");
@@ -431,7 +441,10 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
       });
       log.warn(`[water] \u4F86\u6E90\u4E2D\u65B7\u63A8\u64AD pushed=${pushed2}`);
     }
-    await kv.put("meta:water-fail-state", JSON.stringify(fail));
+    try {
+      await kv.put("meta:water-fail-state", JSON.stringify(fail));
+    } catch (e2) {
+    }
     return { ok: false, pushed: pushed2, failCount: fail.count };
   }
   let recoveredPushed = 0;
@@ -450,7 +463,14 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
       await kv.put("meta:water-fail-state", "{}");
   } catch (e) {
   }
-  await kv.put("meta:last-water", JSON.stringify(water));
+  try {
+    const prevWater = JSON.parse(await kv.get("meta:last-water") || "null");
+    const staleWater = !prevWater || !prevWater.at || now.getTime() - Date.parse(prevWater.at) > 15 * 60 * 1e3;
+    if (!prevWater || prevWater.ph !== water.ph || prevWater.cod !== water.cod || prevWater.ss !== water.ss || staleWater) {
+      await kv.put("meta:last-water", JSON.stringify(water));
+    }
+  } catch (e) {
+  }
   try {
     await loadDaily(kv, now);
   } catch (e) {
@@ -526,7 +546,12 @@ async function runWaterCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch, 
     }
     log.info(`[water] ${key} \u5DF2\u6062\u5FA9\u6B63\u5E38\uFF0C\u8A18\u9304\u6062\u5FA9\u6642\u9593`);
   }
-  await kv.put("meta:water-alert-state", JSON.stringify(nextState));
+  if (JSON.stringify(state) !== JSON.stringify(nextState)) {
+    try {
+      await kv.put("meta:water-alert-state", JSON.stringify(nextState));
+    } catch (e) {
+    }
+  }
   try {
     const daily = await loadDaily(kv, now);
     await archiveDutyLogDay(kv, { date: daily.date, daily, water, thresholds, now });
@@ -791,6 +816,25 @@ function taipeiTime(ts) {
   }).format(new Date(ts));
 }
 __name(taipeiTime, "taipeiTime");
+async function safePut(kv, key, value, log) {
+  try {
+    await kv.put(key, value);
+    return true;
+  } catch (e) {
+    log.warn(`[dosing] KV \u5BEB\u5165\u5931\u6557 ${key}: ${e && e.message || e}`);
+    return false;
+  }
+}
+__name(safePut, "safePut");
+function stateSignature(state) {
+  const open = state && state.openEvent;
+  return [
+    state && state.activePump,
+    state && state.reliable,
+    open ? open.machine + ":" + open.startAt : ""
+  ].join("|");
+}
+__name(stateSignature, "stateSignature");
 async function loadJson2(kv, key, fallback) {
   try {
     const v = JSON.parse(await kv.get(key) || "null");
@@ -816,7 +860,10 @@ async function runDosingCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch,
   }
   if (!dosingReliable(dosing, now)) {
     const nextState2 = { ...state, reliable: false, lastSeenAt: now.toISOString(), lastDosing: dosing };
-    await kv.put("meta:dosing-state", JSON.stringify(nextState2));
+    const stale2 = !state.lastSeenAt || now.getTime() - Date.parse(state.lastSeenAt) > 15 * 60 * 1e3;
+    if (stateSignature(state) !== stateSignature(nextState2) || stale2) {
+      await safePut(kv, "meta:dosing-state", JSON.stringify(nextState2), log);
+    }
     log.warn(`[dosing] \u72C0\u614B\u4E0D\u660E active=${dosing.activePump} di=${dosing.diConnected} controller=${dosing.controllerOnline} src=${dosing.sourceUpdatedAt}`);
     return { ok: true, reliable: false, dosing, state: nextState2, events, pushed: 0, transitions: [] };
   }
@@ -880,8 +927,13 @@ async function runDosingCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch,
     lastSeenAt: now.toISOString(),
     lastDosing: dosing
   };
-  await kv.put("meta:dosing-events", JSON.stringify(events.slice(-100)));
-  await kv.put("meta:dosing-state", JSON.stringify(nextState));
+  const stale = !state.lastSeenAt || now.getTime() - Date.parse(state.lastSeenAt) > 15 * 60 * 1e3;
+  if (transitions.length) {
+    await safePut(kv, "meta:dosing-events", JSON.stringify(events.slice(-100)), log);
+  }
+  if (transitions.length || stateSignature(state) !== stateSignature(nextState) || stale) {
+    await safePut(kv, "meta:dosing-state", JSON.stringify(nextState), log);
+  }
   let pushed = 0;
   if (sendTo) {
     for (const item of pushes) {
@@ -1205,16 +1257,36 @@ async function handleFetch(request, env) {
     return json(request, { ok: true, thresholds });
   }
   if (request.method === "GET" && url.pathname === "/dosing") {
-    const subs = await listSubscriptions(env.SUBSCRIPTIONS);
-    const r = await runDosingCheck({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo: makeSendTo(env) });
-    return json(request, {
-      ok: r.ok,
-      reliable: r.reliable,
-      dosing: r.dosing,
-      openEvent: r.state.openEvent || null,
-      events: (r.events || []).slice(-50),
-      ...r.ok ? {} : { error: r.error }
-    }, r.ok ? 200 : 502);
+    try {
+      const subs = await listSubscriptions(env.SUBSCRIPTIONS);
+      const r = await runDosingCheck({ kv: env.SUBSCRIPTIONS, subscriptions: subs, sendTo: makeSendTo(env) });
+      return json(request, {
+        ok: r.ok,
+        reliable: r.reliable,
+        dosing: r.dosing,
+        openEvent: r.state.openEvent || null,
+        events: (r.events || []).slice(-50),
+        ...r.ok ? {} : { error: r.error }
+      }, r.ok ? 200 : 502);
+    } catch (e) {
+      let state = {}, events = [];
+      try {
+        state = JSON.parse(await env.SUBSCRIPTIONS.get("meta:dosing-state") || "{}");
+      } catch (err) {
+      }
+      try {
+        events = JSON.parse(await env.SUBSCRIPTIONS.get("meta:dosing-events") || "[]");
+      } catch (err) {
+      }
+      return json(request, {
+        ok: false,
+        reliable: false,
+        dosing: state.lastDosing || null,
+        openEvent: state.openEvent || null,
+        events: events.slice(-50),
+        error: "dosing check failed"
+      }, 200);
+    }
   }
   if (request.method === "GET" && url.pathname === "/duty-log") {
     const today = taipeiDateKey(/* @__PURE__ */ new Date());

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>園區監控（手錶大字版）</title>
+<style>
+  body { margin:0; background:#000; color:#fff; font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif; text-align:center; padding:10px 6px 24px; }
+  h1 { font-size:20px; margin:6px 0 2px; color:#9fd0ff; }
+  #updated { font-size:14px; color:#aaa; margin-bottom:10px; }
+  .card { background:#1c1c1e; border-radius:16px; padding:10px 6px 14px; margin:10px 4px; }
+  .label { font-size:18px; color:#bbb; }
+  .value { font-size:64px; font-weight:800; line-height:1.1; }
+  .unit { font-size:16px; color:#888; }
+  .bad { color:#ff453a; }
+  .ok { color:#30d158; }
+  .pump { font-size:34px; font-weight:800; margin:8px 0; }
+  #status { font-size:22px; font-weight:700; margin:12px 0 2px; }
+  a { color:#9fd0ff; font-size:15px; }
+</style>
+</head>
+<body>
+<h1>💧 大武崙放流</h1>
+<div id="updated">載入中…</div>
+<div id="status">—</div>
+<div class="card"><div class="label">pH</div><div class="value" id="ph">--</div><div class="unit" id="ph-range"></div></div>
+<div class="card"><div class="label">COD</div><div class="value" id="cod">--</div><div class="unit" id="cod-range">mg/L</div></div>
+<div class="card"><div class="label">SS</div><div class="value" id="ss">--</div><div class="unit" id="ss-range">mg/L</div></div>
+<h1>🧪 加藥機</h1>
+<div class="card">
+  <div class="pump" id="pump-a">A：--</div>
+  <div class="pump" id="pump-b">B：--</div>
+  <div class="unit" id="pump-note"></div>
+</div>
+<p><a href="./">完整版園區監控</a></p>
+<script>
+var WORKER = "https://park-monitor-push.aihnohoshi.workers.dev";
+function set(id, text, cls) {
+  var el = document.getElementById(id);
+  el.textContent = text;
+  if (cls !== undefined) el.className = cls;
+}
+function fmtTime(iso) {
+  if (!iso) return "";
+  var d = new Date(iso);
+  return d.toLocaleTimeString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, hour: "2-digit", minute: "2-digit" });
+}
+function taipeiDate() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date());
+}
+function refresh() {
+  fetch(WORKER + "/water").then(function (r) { return r.json(); }).then(function (data) {
+    var w = data.water, th = data.thresholds || {};
+    if (!w) { set("status", "⚠️ 水質資料暫缺", "bad"); return; }
+    var phBad = w.ph < th.phLow || w.ph > th.phHigh;
+    var codBad = w.cod > th.codHigh;
+    var ssBad = w.ss > th.ssHigh;
+    set("ph", w.ph, "value" + (phBad ? " bad" : ""));
+    set("cod", w.cod, "value" + (codBad ? " bad" : ""));
+    set("ss", w.ss, "value" + (ssBad ? " bad" : ""));
+    set("ph-range", "標準 " + th.phLow + "–" + th.phHigh);
+    set("cod-range", "mg/L（標準 ≤ " + th.codHigh + "）");
+    set("ss-range", "mg/L（標準 ≤ " + th.ssHigh + "）");
+    var bad = phBad || codBad || ssBad;
+    set("status", bad ? "⚠️ 放流異常" : "✅ 放流正常", bad ? "bad" : "ok");
+    set("updated", "更新 " + fmtTime(w.at));
+  }).catch(function () { set("status", "⚠️ 連線失敗", "bad"); });
+
+  fetch(WORKER + "/duty-log?date=" + taipeiDate()).then(function (r) { return r.json(); }).then(function (data) {
+    var d = data.dosing || {};
+    if (!d.reliable || !d.activePump) {
+      set("pump-a", "A：狀態不明", "pump");
+      set("pump-b", "B：狀態不明", "pump");
+    } else {
+      set("pump-a", "A：" + (d.activePump === "A" ? "運轉中" : "停止"), "pump" + (d.activePump === "A" ? " ok" : ""));
+      set("pump-b", "B：" + (d.activePump === "B" ? "運轉中" : "停止"), "pump" + (d.activePump === "B" ? " ok" : ""));
+    }
+    set("pump-note", d.lastSeenAt ? "狀態時間 " + fmtTime(d.lastSeenAt) : "");
+  }).catch(function () {});
+}
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>

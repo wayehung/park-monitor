@@ -633,11 +633,12 @@ document.getElementById("dl-shortcut").addEventListener("click", function () {
 <footer>
   產業園區災害監控中心<br>
   資訊供查詢參考，重大事故請以主管機關公告為準。<br>
-  作者：wayehung｜最後更新：2026-12-29｜版本 v1.5.2<br>
-  <a href="#version-notes" onclick="document.getElementById('version-notes').open=true;" style="color:#0759ae;">版本更新說明</a>
+  作者：wayehung｜最後更新：2026-12-29｜版本 v1.6<br>
+  <a href="#version-notes" onclick="document.getElementById('version-notes').open=true;" style="color:#0759ae;">版本更新說明</a>｜<a href="watch.html" style="color:#0759ae;">⌚ 手錶大字版</a>
   <details id="version-notes" style="text-align:left;max-width:760px;margin:14px auto 0;background:#fff;border:1px solid #dbe3ec;border-radius:10px;padding:12px 16px;color:#243447;">
     <summary style="font-weight:bold;cursor:pointer;">📝 版本更新說明（作者 wayehung lin）</summary>
     <ul style="margin:12px 0 4px;padding-left:20px;line-height:1.65;font-size:14px;">
+      <li style="margin:0 0 10px;"><strong>2026-12-29</strong>｜v1.6 新增「⌚ 手錶大字版」頁面（watch.html）：黑底超大字顯示大武崙放流 pH／COD／SS（超標變紅）與加藥機 A／B 運轉狀態，每 30 秒自動更新，方便在 Apple Watch 上點連結查看；同時修正後端 KV 寫入過頻問題（狀態未變不重複寫入、寫入失敗不中斷推播），避免加藥機狀態讀取失敗</li>
       <li style="margin:0 0 10px;"><strong>2026-12-29</strong>｜v1.5.2 版本更新說明改放在網站頁尾（點「版本更新說明」直接在本頁展開），不再連到 GitHub，GitHub README 也不再放優化紀錄；之後每次優化記錄在本頁版本更新說明，作者 wayehung lin</li>
       <li style="margin:0 0 10px;"><strong>2026-12-29</strong>｜v1.5.1 加藥機紀錄改為只在大武崙顯示：監控區域為預設（大武崙＋瑞芳）或大武崙產業園區時顯示「🧪 加藥機紀錄」，切換到其他尚未建置此監控的園區時不顯示（後端自動記錄與推播不受影響）</li>
       <li style="margin:0 0 10px;"><strong>2026-12-29</strong>｜v1.5 新增「📒 污水廠每日值班日誌」：加藥機 A／B 自動啟停紀錄同步帶入每日日誌，並自動彙整放流水異常、恢復時間與最後水質數值；後端新增 /duty-log 與每日快照（保留 90 天），可依日期查詢、一鍵複製，GitHub 與 Firebase 兩個網址讀同一份後端紀錄同步顯示，本機手動加藥機紀錄合併標示</li>
