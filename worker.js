@@ -912,14 +912,22 @@ async function sendWebPush({ subscription, payload, vapid, ttlSec = 3600, urgenc
 __name(sendWebPush, "sendWebPush");
 
 // src/index.js
-var ALLOWED_ORIGIN = "https://wayehung.github.io";
+var ALLOWED_ORIGINS = [
+  "https://wayehung.github.io",
+  "https://park-monitor-332de.web.app",
+  "https://park-monitor-332de.firebaseapp.com"
+];
 var SITE_URL2 = "https://wayehung.github.io/park-monitor/";
+function isAllowedOrigin(request) {
+  return ALLOWED_ORIGINS.includes(request.headers.get("origin"));
+}
+__name(isAllowedOrigin, "isAllowedOrigin");
 function corsHeaders(request) {
   const origin = request.headers.get("origin");
-  if (origin !== ALLOWED_ORIGIN)
+  if (!ALLOWED_ORIGINS.includes(origin))
     return {};
   return {
-    "access-control-allow-origin": ALLOWED_ORIGIN,
+    "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type, x-threshold-code",
     vary: "Origin"
@@ -1061,7 +1069,7 @@ async function handleFetch(request, env) {
     }
   }
   if (request.method === "POST" && url.pathname === "/thresholds") {
-    if (request.headers.get("origin") !== ALLOWED_ORIGIN) {
+    if (!isAllowedOrigin(request)) {
       return json(request, { error: "origin not allowed" }, 403);
     }
     let body;
@@ -1101,7 +1109,7 @@ async function handleFetch(request, env) {
     return json(request, { publicKey: vapid.publicKey });
   }
   if (request.method === "POST" && (url.pathname === "/subscribe" || url.pathname === "/unsubscribe")) {
-    if (request.headers.get("origin") !== ALLOWED_ORIGIN) {
+    if (!isAllowedOrigin(request)) {
       return json(request, { error: "origin not allowed" }, 403);
     }
     let body;
