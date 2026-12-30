@@ -998,6 +998,106 @@ async function fetchMis(codesParam, fetchFn = fetch, now = /* @__PURE__ */ new D
 }
 __name(fetchMis, "fetchMis");
 
+// src/stocks.js
+var CODE_HASH_KEY = "meta:stocks-code-hash";
+var SNAPSHOT_KEY = "meta:stocks-snapshot";
+var FAIL_KEY = "meta:stocks-fail";
+var FAIL_WINDOW_MS = 15 * 60 * 1e3;
+var FAIL_LIMIT = 10;
+var MAX_SNAPSHOT_BYTES = 200 * 1024;
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+__name(sha256Hex, "sha256Hex");
+function validCode(code) {
+  return typeof code === "string" && code.length >= 6 && code.length <= 128;
+}
+__name(validCode, "validCode");
+async function readFail(kv, now) {
+  try {
+    const f = JSON.parse(await kv.get(FAIL_KEY) || "null");
+    if (f && now - f.windowStart < FAIL_WINDOW_MS)
+      return f;
+  } catch (e) {
+  }
+  return null;
+}
+__name(readFail, "readFail");
+async function verifyCode(kv, code, now = Date.now()) {
+  const fail = await readFail(kv, now);
+  if (fail && fail.count >= FAIL_LIMIT) {
+    return { ok: false, status: 429, error: "too many attempts" };
+  }
+  const stored = await kv.get(CODE_HASH_KEY);
+  const hash = validCode(code) ? await sha256Hex(code) : "";
+  if (!stored || hash !== stored) {
+    const next = fail ? { count: fail.count + 1, windowStart: fail.windowStart } : { count: 1, windowStart: now };
+    try {
+      await kv.put(FAIL_KEY, JSON.stringify(next));
+    } catch (e) {
+    }
+    return { ok: false, status: 401, error: "unauthorized" };
+  }
+  try {
+    if (await kv.get(FAIL_KEY))
+      await kv.delete(FAIL_KEY);
+  } catch (e) {
+  }
+  return { ok: true };
+}
+__name(verifyCode, "verifyCode");
+async function stocksStatus(kv) {
+  return { ok: true, codeSet: !!await kv.get(CODE_HASH_KEY) };
+}
+__name(stocksStatus, "stocksStatus");
+async function setStocksCode(kv, code) {
+  if (!validCode(code))
+    return { ok: false, status: 400, error: "code must be at least 6 characters" };
+  if (await kv.get(CODE_HASH_KEY))
+    return { ok: false, status: 409, error: "code already set" };
+  await kv.put(CODE_HASH_KEY, await sha256Hex(code));
+  return { ok: true, codeSet: true };
+}
+__name(setStocksCode, "setStocksCode");
+async function getStocksData(kv, code, now = Date.now()) {
+  const v = await verifyCode(kv, code, now);
+  if (!v.ok)
+    return v;
+  let snapshot = null;
+  try {
+    snapshot = JSON.parse(await kv.get(SNAPSHOT_KEY) || "null");
+  } catch (e) {
+  }
+  return { ok: true, snapshot };
+}
+__name(getStocksData, "getStocksData");
+function validateSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot))
+    return false;
+  if (!Array.isArray(snapshot.stocks) || snapshot.stocks.length > 50)
+    return false;
+  for (const s of snapshot.stocks) {
+    if (!s || typeof s.code !== "string" || !/^[0-9A-Za-z]{4,6}$/.test(s.code))
+      return false;
+  }
+  return JSON.stringify(snapshot).length <= MAX_SNAPSHOT_BYTES;
+}
+__name(validateSnapshot, "validateSnapshot");
+async function putStocksSnapshot(kv, code, snapshot, now = Date.now()) {
+  const bootstrap = !await kv.get(CODE_HASH_KEY) && !await kv.get(SNAPSHOT_KEY);
+  if (!bootstrap) {
+    const v = await verifyCode(kv, code, now);
+    if (!v.ok)
+      return v;
+  }
+  if (!validateSnapshot(snapshot))
+    return { ok: false, status: 400, error: "invalid snapshot" };
+  await kv.put(SNAPSHOT_KEY, JSON.stringify(snapshot));
+  return { ok: true, stocks: snapshot.stocks.length };
+}
+__name(putStocksSnapshot, "putStocksSnapshot");
+
 // src/webpush.js
 function base64UrlEncode(bytes) {
   const bin = String.fromCharCode(...new Uint8Array(bytes));
@@ -1351,6 +1451,32 @@ async function handleFetch(request, env) {
   if (request.method === "GET" && url.pathname === "/mis") {
     const r = await fetchMis(url.searchParams.get("codes"));
     return json(request, r, r.ok ? 200 : r.status || 502);
+  }
+  if (url.pathname.startsWith("/stocks/")) {
+    if (!isAllowedOrigin(request)) {
+      return json(request, { error: "origin not allowed" }, 403);
+    }
+    if (request.method === "GET" && url.pathname === "/stocks/status") {
+      return json(request, await stocksStatus(env.SUBSCRIPTIONS));
+    }
+    if (request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch (e) {
+        return json(request, { error: "invalid json" }, 400);
+      }
+      let r = null;
+      if (url.pathname === "/stocks/set-code")
+        r = await setStocksCode(env.SUBSCRIPTIONS, body && body.code);
+      else if (url.pathname === "/stocks/data")
+        r = await getStocksData(env.SUBSCRIPTIONS, body && body.code);
+      else if (url.pathname === "/stocks/snapshot")
+        r = await putStocksSnapshot(env.SUBSCRIPTIONS, body && body.code, body && body.snapshot);
+      if (r)
+        return json(request, r, r.ok ? 200 : r.status || 400);
+    }
+    return json(request, { error: "not found" }, 404);
   }
   if (request.method === "GET" && url.pathname === "/alerts") {
     let items = [];
