@@ -946,6 +946,58 @@ async function runDosingCheck({ kv, subscriptions = [], sendTo, fetchFn = fetch,
 }
 __name(runDosingCheck, "runDosingCheck");
 
+// src/mis.js
+var CODE_RE = /^(tse|otc)_([0-9A-Za-z]{4,6})$/;
+var BARE_RE = /^[0-9A-Za-z]{4,6}$/;
+function parseMisCodes(param) {
+  if (!param)
+    return null;
+  const parts = param.split(",").map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 20)
+    return null;
+  const channels = [];
+  for (const p of parts) {
+    if (CODE_RE.test(p))
+      channels.push(`${p}.tw`);
+    else if (BARE_RE.test(p))
+      channels.push(`tse_${p}.tw`);
+    else
+      return null;
+  }
+  return channels;
+}
+__name(parseMisCodes, "parseMisCodes");
+async function fetchMis(codesParam, fetchFn = fetch, now = /* @__PURE__ */ new Date()) {
+  const channels = parseMisCodes(codesParam);
+  if (!channels)
+    return { ok: false, error: "invalid codes", status: 400 };
+  const url = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${channels.join("|")}&json=1&delay=0&_=${now.getTime()}`;
+  let res;
+  try {
+    res = await fetchFn(url, {
+      headers: {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        referer: "https://mis.twse.com.tw/stock/index.jsp",
+        accept: "application/json, text/plain, */*"
+      },
+      signal: AbortSignal.timeout(1e4)
+    });
+  } catch (e) {
+    return { ok: false, error: `mis fetch failed: ${e && e.message || e}`, status: 502 };
+  }
+  if (!res.ok)
+    return { ok: false, error: `mis http ${res.status}`, status: 502 };
+  let data;
+  try {
+    data = await res.json();
+  } catch (e) {
+    return { ok: false, error: "mis invalid json", status: 502 };
+  }
+  const quotes = Array.isArray(data && data.msgArray) ? data.msgArray : [];
+  return { ok: true, quotes, fetchedAt: now.toISOString(), rtmessage: data.rtmessage || null };
+}
+__name(fetchMis, "fetchMis");
+
 // src/webpush.js
 function base64UrlEncode(bytes) {
   const bin = String.fromCharCode(...new Uint8Array(bytes));
@@ -1295,6 +1347,10 @@ async function handleFetch(request, env) {
       return json(request, { ok: false, error: "invalid date" }, 400);
     }
     return json(request, await buildDutyLog(env.SUBSCRIPTIONS, date));
+  }
+  if (request.method === "GET" && url.pathname === "/mis") {
+    const r = await fetchMis(url.searchParams.get("codes"));
+    return json(request, r, r.ok ? 200 : r.status || 502);
   }
   if (request.method === "GET" && url.pathname === "/alerts") {
     let items = [];
